@@ -70,3 +70,72 @@
 /* UX-7-6 Enterprise console only. Frozen role styles preserved. */
 .enterprise-shell .enterprise-console-hub{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.enterprise-shell .enterprise-console-hub .service-card{text-align:left;min-width:0;width:100%}.enterprise-shell .enterprise-flow{padding-left:24px;line-height:1.9}.enterprise-shell .enterprise-flow-labels{padding:14px 0;color:var(--muted);overflow-wrap:anywhere}.enterprise-shell .enterprise-prepared .chip-row{flex-wrap:wrap;margin:18px 0}.enterprise-shell .status-row{flex-wrap:wrap;gap:10px}.enterprise-shell .nav{overflow-y:auto}.enterprise-shell .enterprise-prepared button{margin:8px 8px 8px 0}.enterprise-shell .enterprise-prepared textarea{width:100%;min-height:100px}.enterprise-shell .top .dev-tag{display:none}
 @media(max-width:700px){.shell.enterprise-shell .nav button{display:none}.shell.enterprise-shell .nav button:nth-child(-n+5){display:flex}.enterprise-shell .enterprise-console-hub{grid-template-columns:1fr}.enterprise-shell .top .profile-chip>span:not(.current-context){display:none}.enterprise-shell .enterprise-hero{gap:14px;flex-wrap:wrap}.enterprise-shell .enterprise-hero>div{min-width:0}.enterprise-shell .friendly-dl dd{overflow-wrap:anywhere}.enterprise-shell .nav{overflow-y:hidden}.enterprise-shell .status-row>*{min-width:0;overflow-wrap:anywhere}}
+
+/* 2026-12-03 · Vet room review only. No changes to other role shells. */
+.vet-shell{--vet-accent:#3859a6;--vet-accent-dark:#28457f;--vet-soft:#edf2fc;--vet-text:#23324b;--vet-line:#dbe3f0;--vet-muted:#596980;--vet-green:var(--vet-accent);--green:var(--vet-accent);--deep:var(--vet-accent-dark);--mint:var(--vet-soft);--line:var(--vet-line);--muted:var(--vet-muted);color:var(--vet-text);background:#f5f7fc;font-size:15px;line-height:1.55}
+.vet-shell .top{min-height:64px;background:#fff;border-bottom:1px solid var(--vet-line);gap:12px}
+.vet-shell .top-brand .logo-mark{background:var(--vet-accent);color:white}
+.vet-shell .brand,.vet-shell .eyebrow{color:var(--vet-accent-dark)}
+.vet-shell .context-switch{border-color:var(--vet-line);border-radius:9px;background:#fff;color:var(--vet-text)}
+.vet-shell .nav{background:#fff;border-color:var(--vet-line)}
+.vet-shell .nav button{min-height:44px;border-radius:10px;color:var(--vet-text)}
+.vet-shell .nav button.active{background:var(--vet-soft);color:var(--vet-accent-dark);font-weight:750}
+.vet-shell .main{background:#f5f7fc;padding-bottom:112px}
+.vet-shell .page-head{gap:12px;margin-bottom:20px;align-items:flex-start}
+.vet-shell .page-head h1{font-size:clamp(23px,3vw,30px);line-height:1.24;letter-spacing:-.035em;color:var(--vet-text)}
+.vet-shell .page-head p,.vet-shell .vet-section-intro,.vet-shell .vet-data-note{color:var(--vet-muted);line-height:1.6}
+.vet-shell .section h2,.vet-shell .panel h2{font-size:20px;letter-spacing:-.02em;line-height:1.35}
+.vet-shell .panel,.vet-shell .campaign-card,.vet-shell .service-card,.vet-shell .more-list,.vet-shell .space-list>article,.vet-shell .vet-category-grid>div{border:1px solid var(--vet-line);border-radius:16px;background:#fff;box-shadow:0 3px 12px rgba(40,69,127,.045)}
+.vet-shell .panel,.vet-shell .campaign-card,.vet-shell .service-card{padding:20px;min-width:0}
+.vet-shell .vet-profile{background:linear-gradient(125deg,#fff 35%,#edf2fc);border-top:3px solid var(--vet-accent);padding:22px}
+.vet-shell .vet-profile h2{font-size:24px;margin:8px 0}
+.vet-shell .vet-profile-status{gap:6px}
+.vet-shell .vet-metrics{gap:12px;margin-top:14px}
+.vet-shell .vet-metrics button{border:1px solid var(--vet-line);border-radius:14px;padding:16px;color:var(--vet-accent-dark);background:#fff;min-height:86px}
+.vet-shell .vet-metrics strong{font-size:27px;font-variant-numeric:tabular-nums}
+.vet-shell .vet-metrics span{font-size:13px;color:var(--vet-muted)}
+.vet-shell .quick-grid,.vet-shell .service-grid{gap:12px}
+.vet-shell .quick-grid button{background:#fff;border:1px solid var(--vet-line);border-radius:14px;padding:15px;text-align:left;min-height:82px;color:var(--vet-text)}
+.vet-shell .quick-grid button b{font-size:15px;line-height:1.35;color:var(--vet-text)}
+.vet-shell .quick-grid button span{color:var(--vet-muted);font-size:13px;line-height:1.5}
+.vet-shell .primary,.vet-shell button.primary{background:var(--vet-accent);border-color:var(--vet-accent);color:white}
+.vet-shell .secondary,.vet-shell button.secondary{background:#fff;border:1px solid #c9d5eb;color:var(--vet-accent-dark)}
+.vet-shell .primary,.vet-shell .secondary,.vet-shell .filter-row button,.vet-shell .card-actions button,.vet-shell .detail-action button,.vet-shell .form-panel button{min-height:44px;border-radius:10px;padding:10px 15px;font-weight:700;line-height:1.4}
+.vet-shell .filter-row{gap:8px;flex-wrap:wrap}
+.vet-shell .filter-row button.active,.vet-shell .filter-row button[aria-pressed="true"]{background:var(--vet-soft);color:var(--vet-accent-dark);border-color:#afc0e2}
+.vet-shell :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){max-width:100%;min-width:0;border:1px solid #cbd6e8;border-radius:10px;color:var(--vet-text);background:#fff;font-size:15px;min-height:44px}
+.vet-shell textarea{min-height:100px;resize:vertical}
+.vet-shell label{color:var(--vet-text);font-weight:650}
+.vet-shell .friendly-dl>div,.vet-shell .status-row,.vet-shell .more-list button{border-color:var(--vet-line)}
+.vet-shell .more-list button{min-height:48px;color:var(--vet-text)}
+.vet-shell .more-list button span{color:var(--vet-accent)}
+.vet-shell .vet-category-grid>div{padding:16px;background:#fafbfe;box-shadow:none}
+.vet-shell .vet-category-grid small{color:var(--vet-muted)}
+.vet-shell .empty{background:#f8faff;border-color:var(--vet-line);color:var(--vet-text)}
+.vet-shell .notice:not(.success):not(.error):not(.warning){background:var(--vet-soft);border-color:#ccd9ef;color:var(--vet-accent-dark)}
+.vet-shell :is(button,a,input,select,textarea):focus-visible{outline:3px solid #5378c7;outline-offset:2px}
+.vet-shell button:disabled,.vet-shell [aria-disabled="true"]{opacity:.58;cursor:not-allowed}
+@media(max-width:700px){
+.vet-shell .top{min-height:60px;padding:8px 12px;align-items:center;gap:8px}
+.vet-shell .top-brand{gap:6px;flex-shrink:0}
+.vet-shell .brand{font-size:16px}
+.vet-shell .profile-chip{max-width:60%;min-width:0;gap:4px;justify-content:flex-end}
+.vet-shell .context-switch{width:auto;max-width:100%;min-height:36px;font-size:12px}
+.vet-shell .main{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+.vet-shell .page-head{margin-bottom:14px}
+.vet-shell .panel,.vet-shell .campaign-card,.vet-shell .service-card{padding:15px;border-radius:13px}
+.vet-shell .vet-profile{padding:17px}
+.vet-shell .vet-metrics{gap:7px}
+.vet-shell .vet-metrics button{padding:11px 8px;min-height:76px}
+.vet-shell .vet-metrics strong{font-size:23px}
+.vet-shell .vet-metrics span{font-size:12px}
+.vet-shell .quick-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.vet-shell .quick-grid button{padding:12px;min-height:94px}
+.vet-shell .quick-grid button b{font-size:14px}
+.vet-shell .quick-grid button span{font-size:12px}
+.vet-shell .service-grid,.vet-shell .vet-category-grid{grid-template-columns:1fr;gap:9px}
+.vet-shell .section h2,.vet-shell .panel h2{font-size:18px}
+.vet-shell .card-actions,.vet-shell .detail-action,.vet-shell .vet-category-actions{flex-wrap:wrap;gap:8px}
+.vet-shell .nav button{min-height:48px;border-radius:8px}
+}
+@media(max-width:350px){.vet-shell .quick-grid{grid-template-columns:1fr}}
