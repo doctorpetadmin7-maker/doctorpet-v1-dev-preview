@@ -1,0 +1,15 @@
+import {buildTnkWebUrlPreview,createTnkSandbox,TNK_LIVE_ENABLED} from "../shared/tnk-web-offerwall-preview.mjs";
+const ok=(c)=>{if(!c)throw Error("test failed");passed++};
+const rejects=f=>{let yes=false;try{f()}catch{yes=true}ok(yes)};
+let passed=0;
+const userId="dev_tnk_user_abcdefghijkl";
+const seqId="dev_tnk_seq_1";
+const args={mode:"TEST",appId:"dev_tnk_app_example",userId};
+const u=buildTnkWebUrlPreview(args);
+ok(u.startsWith("https://tnk-preview.invalid/"));ok(u.includes("?md_user_nm="+userId));ok(u.endsWith("&app_id="+args.appId));
+rejects(()=>buildTnkWebUrlPreview({...args,mode:"LIVE"}));rejects(()=>buildTnkWebUrlPreview({...args,userId:"real@example.com"}));
+const h=createTnkSandbox([{seqId,userId,netWon:20}]);const e={seq_id:seqId,md_user_nm:userId,pay_amt:"20"};
+ok(TNK_LIVE_ENABLED===false);
+rejects(()=>h.complete("LIVE",e));rejects(()=>h.complete("TEST",{...e,pay_amt:"21"}));rejects(()=>h.complete("TEST",{...e,seq_id:"dev_tnk_seq_2"}));
+rejects(()=>h.reverseFixture("TEST",e));ok(h.complete("TEST",e).outcome==="RECORDED");ok(h.complete("TEST",e).outcome==="DUPLICATE");
+ok(h.snapshot().platformWon==="10");ok(h.reverseFixture("TEST",e).outcome==="REVERSED");ok(h.reverseFixture("TEST",e).outcome==="DUPLICATE");ok(h.snapshot().netWon==="0");console.log(`${passed} TNK preview checks passed`);
