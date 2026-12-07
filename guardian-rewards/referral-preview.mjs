@@ -2,7 +2,7 @@ import {PROVIDERS} from '../shared/guardian-rewards.mjs';
 import {estimateHospitalReferral} from '../shared/reward-referral-preview.mjs';
 import {HOSPITALS,createReferralLedgerPreview} from '../shared/reward-referral-ledger-preview.mjs';
 const $=id=>document.getElementById(id);
-const fields={guardians:['병원당 보호자',100,0,10000],participation:['일일 참여율 (%)',20,0,100],views:['일일 광고 완료 횟수',2,0,100],settlement:['건당 정산금 (원)',35,0,10000],days:['운영일',30,1,31],directHospitals:['직접 소개 병원 수',10,0,5497],hospitalPercent:['이용 병원 보상률 (%)',10,5,10],referralPercent:['직접 소개 보상률 (%)',10,5,10]};
+const fields={guardians:['병원당 보호자',100,0,10000],participation:['일일 참여율 (%)',20,0,100],views:['일일 광고 완료 횟수',2,0,100],settlement:['건당 정산금 (원)',35,0,10000],days:['운영일',30,1,31],directHospitals:['직접 소개 병원 수',10,0,5497],hospitalPercent:['이용 병원 보상률 (%)',5,5,10],referralPercent:['직접 소개 보상률 (%)',5,5,10]};
 const won=x=>{const fraction=(x%10000n).toString().padStart(4,'0').replace(/0+$/,'');return (x/10000n).toLocaleString('ko-KR')+(fraction?'.'+fraction:'')+'원';};
 for(const [id,[label,value,min,max]] of Object.entries(fields)){const l=document.createElement('label');l.textContent=label;const i=document.createElement('input');i.id=id;i.type='number';i.min=min;i.max=max;i.step=1;i.required=true;i.value=value;l.append(i);$('fields').append(l);}
 const policy=()=>({guardianBps:5000,hospitalBps:$('hospitalPercent').valueAsNumber*100,referralBps:$('referralPercent').valueAsNumber*100});
