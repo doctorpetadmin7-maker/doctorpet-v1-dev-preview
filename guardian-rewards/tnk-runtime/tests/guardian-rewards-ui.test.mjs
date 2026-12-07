@@ -2,14 +2,20 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {safeTnkOfferwallUrl,formatTnkPoints,createGuardianTnkController} from '../guardian-rewards-ui.mjs';
 
-const offer = 'https://api3.tnkfactory.com/tnk/offerwall.web.main?app_id=test-app&md_user_nm=dp_'+'a'.repeat(32);
+const officialFormat = 'abcd1234-5678-90ab-cdef-1234567890ab';
+const offer = 'https://api3.tnkfactory.com/tnk/offerwall.web.main?app_id='+officialFormat+'&md_user_nm=dp_'+'a'.repeat(32);
 const ready = (points='0') => Response.json({provider:'tnk',available:true,status:'READY',balancePoints:points});
 const deferred = () => {let resolve;const promise=new Promise(done=>resolve=done);return{promise,resolve};};
 
 test('offerwall destination accepts only the configured TNK web endpoint and launch parameters',()=>{
   assert.equal(safeTnkOfferwallUrl(offer),offer);
+  assert.equal(new URL(safeTnkOfferwallUrl(offer)).searchParams.get('app_id'),officialFormat);
+  const legacyOffer=offer.replace(officialFormat,'test-app');
+  assert.equal(safeTnkOfferwallUrl(legacyOffer),legacyOffer);
   for (const value of [offer.replace('https:','http:'),offer.replace('api3.tnkfactory.com','api3.tnkfactory.com.evil.invalid'),
     offer.replace('/tnk/offerwall.web.main','/tnk/other'),offer+'&app_id=other',offer+'&app_key=secret',offer+'#fragment',
+    offer.replace(officialFormat,officialFormat+'0'),offer.replace(officialFormat,'g'+officialFormat.slice(1)),
+    offer.replace(officialFormat,'a'.repeat(36)),
     offer.replace('https://','https://user:pass@'),offer.replace('dp_'+'a'.repeat(32),'person@example.com'),null]) {
     assert.equal(safeTnkOfferwallUrl(value),null);
   }

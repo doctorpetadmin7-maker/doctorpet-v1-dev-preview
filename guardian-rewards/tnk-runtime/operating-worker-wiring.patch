@@ -1,5 +1,5 @@
 diff --git a/build.mjs b/build.mjs
-index 4d52a47..3fc6c7e 100644
+index 4d52a47..1bc1122 100644
 --- a/build.mjs
 +++ b/build.mjs
 @@ -82,10 +82,11 @@ const directCopy=await read('chat-text-copy.mjs'),petRegistrationCards=await rea
@@ -36,7 +36,7 @@ index 4d52a47..3fc6c7e 100644
   if(new URL(request.url).pathname.startsWith('/api/branded-25si/'))return brand25Transport(request,env,r=>this.fetch(r,env,ctx));
   const voiceWait=ctx?.waitUntil?.bind(ctx);
   const path=new URL(request.url).pathname;
-+ if(path.startsWith('/api/rewards/tnk/callback/'))return handleTnkCallback(request,env);
++ if(path.startsWith('/api/rewards/tnk/callback/')||path.startsWith('/api/rewards/tnk/callback-test/'))return handleTnkCallback(request,env);
 + if(path==='/api/rewards/tnk/status'){
 +  if(request.method!=='GET')return new Response(null,{status:405,headers:{'cache-control':'no-store'}});
 +  return Response.json(tnkReadiness(env),{headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
@@ -90,16 +90,17 @@ index 3e26c4f..07cbd25 100644
   }
   form.addEventListener('submit',async e=>{
 diff --git a/drizzle/meta/_journal.json b/drizzle/meta/_journal.json
-index 8235311..73484e4 100644
+index 8235311..b3ecc12 100644
 --- a/drizzle/meta/_journal.json
 +++ b/drizzle/meta/_journal.json
-@@ -187,6 +187,7 @@
+@@ -187,6 +187,8 @@
      {"idx":26,"version":"6","when":1795934000000,"tag":"0027_guardian_device_pairing","breakpoints":true},
      {"idx":27,"version":"6","when":1795934000001,"tag":"0028_guardian_manual_pair","breakpoints":true},
      {"idx":28,"version":"6","when":1795953500000,"tag":"0029_nowon_long_chat_text","breakpoints":true},
 -    {"idx":29,"version":"6","when":1795957680000,"tag":"0030_reviewed_voice_text","breakpoints":true}
 +    {"idx":29,"version":"6","when":1795957680000,"tag":"0030_reviewed_voice_text","breakpoints":true},
-+    {"idx":30,"version":"6","when":1796626800000,"tag":"0031_tnk_rewards","breakpoints":true}
++    {"idx":30,"version":"6","when":1796626800000,"tag":"0031_tnk_rewards","breakpoints":true},
++    {"idx":31,"version":"6","when":1796626800001,"tag":"0032_tnk_dashboard_test_receipts","breakpoints":true}
    ]
  }
 diff --git a/guest-room-service.mjs b/guest-room-service.mjs
@@ -145,3 +146,121 @@ index 7ce283e..3023e32 100644
    path.pathname='/api'+suffix;path.search=remaining.toString();
    const chatRequest=new Request(path,request);
    return service.relayChat(chatRequest,clinic,room,side);
+diff --git a/tests/tnk-router-integration.test.mjs b/tests/tnk-router-integration.test.mjs
+new file mode 100644
+index 0000000..1c95f2e
+--- /dev/null
++++ b/tests/tnk-router-integration.test.mjs
+@@ -0,0 +1,112 @@
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {createHash} from 'node:crypto';
++import {DatabaseSync} from 'node:sqlite';
++import {readFileSync} from 'node:fs';
++import {buildCareRouter} from '../router.mjs';
++
++const origin = 'https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.site';
++const clinic = '386000001020110005', foreignClinic = '310000001020250003';
++const hospital = '00000000-0000-4000-8000-000000000001';
++const foreignHospital = '00000000-0000-4000-8000-000000000002';
++const room = 'pair-'+'1'.repeat(32), foreignRoom = 'pair-'+'2'.repeat(32);
++const token = 'a'.repeat(64), foreignToken = 'b'.repeat(64);
++const scopeHash = (site, secret) => createHash('sha256').update('doctorpet-public-direct:v1:'+site+':'+secret).digest('hex');
++
++function fixture(t) {
++  const sqlite = new DatabaseSync(':memory:');
++  t.after(()=>sqlite.close());
++  sqlite.exec(readFileSync(new URL('../drizzle/0015_guest_room_store.sql',import.meta.url),'utf8'));
++  sqlite.exec(readFileSync(new URL('../drizzle/0031_tnk_rewards.sql',import.meta.url),'utf8'));
++  const insert = sqlite.prepare('INSERT INTO dp_guardian_guest_rooms VALUES (?,?,?,?,?,?,?,?,?,?,?)');
++  for (const [id,site,owner,secret] of [[room,clinic,hospital,token],[foreignRoom,foreignClinic,foreignHospital,foreignToken]]) {
++    insert.run(id,site,owner,scopeHash(site,secret),'합성 보호자','01000000000','합성 아이','cat',1,'e'.repeat(64),Date.now());
++  }
++  const observations = {queries:[], approvals:[], ownerCalls:0};
++  const DB = {prepare(sql) {
++    observations.queries.push(sql);
++    const statement = sqlite.prepare(sql); let args = [];
++    return {bind(...values){args=values;return this;},async first(){return statement.get(...args)??null;},
++      async all(){return{results:statement.all(...args)};},async run(){return{success:true,meta:{changes:statement.run(...args).changes}};}};
++  },async batch(){throw new Error('Unconfigured integration must not write a TNK batch');}};
++  let published = true;
++  const route = buildCareRouter({db:DB,bindings:{DB},enabled:true,
++    readApproval:async site=>{observations.approvals.push(site);return {
++      clinic:site,hospitalId:site===clinic?hospital:foreignHospital,homepagePublished:published,
++      ownerRoleReady:true,enabled:true,
++    };},
++    checkRate:async()=>true,
++    ownerAccess:async()=>{observations.ownerCalls++;return{role:'owner',clinic,hospitalId:hospital,actor:hospital};},
++  });
++  function call(endpoint='status',options={}) {
++    const params = new URLSearchParams({clinic:options.clinic??clinic,room:options.room??room,side:options.side??'guardian'});
++    if (options.extra) for (const [key,value] of options.extra) params.append(key,value);
++    const headers = {};
++    if (options.token !== null) headers.authorization = 'Bearer '+(options.token??token);
++    if (options.origin !== null) headers.origin = options.origin??origin;
++    const method = options.method??(endpoint==='launch'?'POST':'GET');
++    const hasBody = method==='POST';
++    if (hasBody) headers['content-type']='application/json';
++    return route(new Request((options.urlOrigin??origin)+'/api/direct-care/chat/rewards/'+endpoint+'?'+params,{
++      method,headers,body:hasBody?JSON.stringify({consent:true}):undefined,
++    }));
++  }
++  return {sqlite,observations,call,withdraw(){published=false;}};
++}
++
++test('mounted TNK status authenticates the existing guardian token and remains disabled without keys',async t=>{
++  const f=fixture(t);
++  const response=await f.call();
++  assert.equal(response.status,200);
++  const status=await response.json();
++  assert.equal(status.provider,'tnk');
++  assert.equal(status.available,false);
++  assert.equal(status.status,'WAITING_FOR_CONFIGURATION');
++  assert.deepEqual(f.observations.approvals,[clinic]);
++  assert.ok(f.observations.queries.some(sql=>/token_hash=\?/.test(sql)&&/hospital_id=\?/.test(sql)&&/id=\?/.test(sql)));
++  assert.equal((await f.call('launch')).status,503);
++  for(const table of ['dp_tnk_participants','dp_tnk_receipts','dp_tnk_point_ledger','dp_tnk_hospital_attribution_pending'])
++    assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
++  assert.equal(f.observations.queries.some(sql=>/\b(?:INSERT|UPDATE|DELETE)\b/i.test(sql)),false);
++  assert.equal((await f.call('status',{origin:null})).status,200);
++});
++
++test('missing or malformed guardian tokens fail before membership or database lookup',async t=>{
++  const f=fixture(t);
++  for (const secret of [null,'invalid','a'.repeat(63),'a'.repeat(65)]) assert.equal((await f.call('status',{token:secret})).status,401);
++  assert.equal(f.observations.queries.length,0);
++  assert.equal(f.observations.approvals.length,0);
++});
++
++test('a valid token cannot select another room or another hospital',async t=>{
++  const f=fixture(t);
++  assert.equal((await f.call('status',{room:foreignRoom})).status,404);
++  assert.equal((await f.call('status',{room:foreignRoom,clinic:foreignClinic})).status,404);
++  assert.equal((await f.call('status',{token:foreignToken})).status,404);
++  const ownForeign=await f.call('status',{room:foreignRoom,clinic:foreignClinic,token:foreignToken});
++  assert.equal(ownForeign.status,200);
++  assert.equal((await ownForeign.json()).available,false);
++});
++
++test('owner routes, hostile origins, and extra authority selectors cannot reach rewards',async t=>{
++  const f=fixture(t);
++  assert.equal((await f.call('status',{side:'owner'})).status,403);
++  assert.equal((await f.call('status',{origin:'https://drpet.kr.evil.invalid'})).status,403);
++  assert.equal((await f.call('status',{urlOrigin:'https://evil.invalid'})).status,403);
++  assert.equal((await f.call('status',{extra:[['hospitalId',foreignHospital]]})).status,403);
++  assert.equal((await f.call('status',{extra:[['clinic',foreignClinic]]})).status,400);
++  assert.equal((await f.call('status',{extra:[['side','owner']]})).status,400);
++  assert.equal(f.observations.ownerCalls,0);
++  assert.equal(f.observations.queries.length,0);
++});
++
++test('a withdrawn hospital and missing POST origin stay blocked at the mounted route',async t=>{
++  const f=fixture(t);
++  assert.equal((await f.call('launch',{origin:null})).status,403);
++  assert.equal((await f.call('status',{method:'POST'})).status,405);
++  assert.equal((await f.call('launch',{method:'GET'})).status,405);
++  f.withdraw();
++  const response=await f.call();
++  assert.equal(response.status,503);
++  assert.deepEqual(await response.json(),{error:'CARE_NOT_OPEN'});
++});

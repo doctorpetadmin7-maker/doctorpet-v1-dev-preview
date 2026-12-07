@@ -4,6 +4,10 @@
 export const TNK_POLICY_VERSION = 'tnk-web-20261207-v1';
 const ORIGIN = 'https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.site';
 const CALLBACK_PREFIX = '/api/rewards/tnk/callback/';
+const TEST_CALLBACK_PREFIX = '/api/rewards/tnk/callback-test/';
+const dashboardIdentity = 'dp_qa_tnk_dashboard';
+const previewIdentity = 'dp_00000000000000000000000000000000';
+const diagnosticIdentity = token => token === dashboardIdentity || token === previewIdentity;
 const MAX_BODY_BYTES = 16384;
 const LONG_MAX = 9223372036854775807n;
 const tokenPattern = /^dp_[A-Za-z0-9_-]{32}$/;
@@ -16,9 +20,21 @@ const json = (status, value) => new Response(JSON.stringify(value), {status, hea
 }});
 const failure = (status, code) => json(status, {ok: false, provider: 'tnk', status: code});
 
+// Dashboard App IDs may be UUID-formatted, even though the WEB guide lists
+// string(32). The vendor receives the exact issued ID. For the already-deployed
+// 32-character *internal* placement column, UUID bytes are encoded losslessly
+// under '~', a prefix impossible for existing (unmodified) placement keys.
+function placementKey(appId) {
+  if (typeof appId !== 'string') return null;
+  if (/^[A-Za-z0-9_-]{1,32}$/.test(appId)) return appId;
+  if (!uuidPattern.test(appId)) return null;
+  const bytes = appId.replaceAll('-', '').match(/../g).map(pair => parseInt(pair, 16));
+  return '~' + btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
 function callbackConfigured(env) {
   return env.DP_TNK_POLICY_VERSION === TNK_POLICY_VERSION
-    && typeof env.DP_TNK_APP_ID === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(env.DP_TNK_APP_ID)
+    && placementKey(env.DP_TNK_APP_ID) !== null
     && typeof env.DP_TNK_APP_KEY === 'string' && /^[\x21-\x7e]{16,256}$/.test(env.DP_TNK_APP_KEY)
     && typeof env.DP_TNK_CALLBACK_SECRET === 'string' && /^[0-9a-f]{64}$/.test(env.DP_TNK_CALLBACK_SECRET)
     && typeof env.DB?.prepare === 'function' && typeof env.DB?.batch === 'function';
@@ -69,7 +85,8 @@ function validScope(scope) {
 
 function participantToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(24));
-  return 'dp_' + btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_');
+  const token = 'dp_' + btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_');
+  return diagnosticIdentity(token) ? participantToken() : token;
 }
 
 async function balanceFor(db, roomId) {
@@ -111,7 +128,7 @@ export async function handleGuardianTnkRewards({request, db, env = {}, scope}) {
     try { body = JSON.parse(await readLimited(request, 2048)); }
     catch (error) { return failure(error?.status === 413 ? 413 : 400, 'INVALID_REQUEST'); }
     if (!body || Array.isArray(body) || body.consent !== true || Object.keys(body).some(key => key !== 'consent')) return failure(400, 'CONSENT_REQUIRED');
-    const token = participantToken(), placement = env.DP_TNK_APP_ID;
+    const token = participantToken(), placement = placementKey(env.DP_TNK_APP_ID);
     await db.prepare(`INSERT INTO dp_tnk_participants
       (placement,token,room_id,clinic,hospital_id,policy_version,consent_at_ms,active)
       SELECT ?,?,id,clinic,hospital_id,?,?,1 FROM dp_guardian_guest_rooms WHERE id=? AND clinic=? AND hospital_id=?
@@ -121,13 +138,13 @@ export async function handleGuardianTnkRewards({request, db, env = {}, scope}) {
     if (!participant || participant.active !== 1) return failure(403, 'PARTICIPATION_INACTIVE');
     if (participant.clinic !== scope.clinic || participant.hospital_id !== scope.hospitalId || participant.policy_version !== TNK_POLICY_VERSION || !tokenPattern.test(participant.token)) return failure(409, 'PARTICIPATION_CONFLICT');
     const launch = new URL('https://api3.tnkfactory.com/tnk/offerwall.web.main');
-    launch.searchParams.set('app_id', placement);
+    launch.searchParams.set('app_id', env.DP_TNK_APP_ID);
     launch.searchParams.set('md_user_nm', participant.token);
     return json(200, {...ready, url: launch.href, participantToken: participant.token});
   } catch { return failure(503, 'STORAGE_UNAVAILABLE'); }
 }
 
-async function parsePostback(body, appKey) {
+async function parsePostback(body, appKey, dashboardTest) {
   if (/%(?![0-9a-f]{2})/i.test(body)) throw {status: 400};
   const params = new URLSearchParams(body);
   const field = (name, max) => {
@@ -136,23 +153,29 @@ async function parsePostback(body, appKey) {
     return values[0];
   };
   const token = field('md_user_nm', 256), sequence = field('seq_id', 50), check = field('md_chk', 32);
-  if (!tokenPattern.test(token) || !/^[\x21-\x7e]{1,50}$/.test(sequence) || !/^[0-9a-f]{32}$/i.test(check)) throw {status: 400};
+  if (dashboardTest !== diagnosticIdentity(token)) throw {status: 403};
+  if ((!dashboardTest && !tokenPattern.test(token)) || !/^[\x21-\x7e]{1,50}$/.test(sequence) || !/^[0-9a-f]{32}$/i.test(check)) throw {status: 400};
   // Cloudflare Workers supports MD5 in WebCrypto for legacy protocols.
   // https://developers.cloudflare.com/workers/runtime-apis/web-crypto/
   const expected = hex(await crypto.subtle.digest('MD5', encode(appKey + token + sequence)));
   if (!equalFixed(expected, check.toLowerCase())) throw {status: 403};
   const integer = (name, positive = false) => {
-    const text = field(name, 19);
-    if (!/^\d{1,19}$/.test(text)) throw {status: 400};
+    // The dashboard sends integral won as "1.0". Only zero fractional
+    // digits are equivalent to an integer. Never round payable amounts.
+    const raw = field(name, name === 'pay_amt' ? MAX_BODY_BYTES : 19);
+    const match = (name === 'pay_amt' ? /^(\d{1,19})(?:\.0+)?$/ : /^(\d{1,19})$/).exec(raw);
+    if (!match) throw {status: 400};
+    const text = match[1];
     const number = BigInt(text);
     if (number > LONG_MAX || positive && number === 0n) throw {status: 400};
     return number.toString();
   };
   const points = integer('pay_pnt'), amount = integer('pay_amt'), campaign = integer('app_id', true), paidAt = integer('pay_dt', true);
-  const campaignName = field('app_nm', 120), action = field('actn_id', 1);
-  if (!/^[01245]$/.test(action)) throw {status: 400};
+  const campaignName = field('app_nm', 120);
+  const action = dashboardTest && !params.has('actn_id') ? null : field('actn_id', 1);
+  if (action !== null && !/^[01245]$/.test(action)) throw {status: 400};
   const fingerprint = hex(await crypto.subtle.digest('SHA-256', encode(JSON.stringify([token, sequence, points, amount, campaign, paidAt, campaignName, action]))));
-  return {token, sequence, points, amount, campaign, paidAt, campaignName, action: Number(action), fingerprint};
+  return {token, sequence, points, amount, campaign, paidAt, campaignName, action: action === null ? null : Number(action), fingerprint};
 }
 
 const INSERT_RECEIPT = `INSERT INTO dp_tnk_receipts
@@ -171,21 +194,40 @@ const INSERT_ATTRIBUTION = `INSERT INTO dp_tnk_hospital_attribution_pending
   WHERE provider='tnk' AND placement=? AND seq_id=? AND payload_fingerprint=?
   ON CONFLICT(provider,placement,seq_id) DO NOTHING`;
 
+async function recordDashboardTest(db, placement, receipt) {
+  const inserted = await db.prepare(`INSERT INTO dp_tnk_dashboard_test_receipts
+    (placement,seq_id,payload_fingerprint,received_at_ms) VALUES (?,?,?,?)
+    ON CONFLICT(placement,seq_id) DO NOTHING`)
+    .bind(placement, receipt.sequence, receipt.fingerprint, Date.now()).run();
+  if (inserted?.success !== true) return failure(503, 'STORAGE_UNAVAILABLE');
+  const duplicate = inserted.meta?.changes === 0;
+  if (duplicate) {
+    const prior = await db.prepare('SELECT payload_fingerprint FROM dp_tnk_dashboard_test_receipts WHERE placement=? AND seq_id=?')
+      .bind(placement, receipt.sequence).first();
+    if (!prior) return failure(503, 'STORAGE_UNAVAILABLE');
+    if (prior.payload_fingerprint !== receipt.fingerprint) return failure(409, 'TRANSACTION_CONFLICT');
+  }
+  return json(200, {ok: true, provider: 'tnk', status: 'TEST_RECEIVED', duplicate});
+}
+
 export async function handleTnkCallback(request, env = {}) {
   const url = new URL(request.url);
-  if (url.origin !== ORIGIN || !url.pathname.startsWith(CALLBACK_PREFIX)) return failure(404, 'NOT_FOUND');
+  const dashboardTest = url.pathname.startsWith(TEST_CALLBACK_PREFIX);
+  const prefix = dashboardTest ? TEST_CALLBACK_PREFIX : CALLBACK_PREFIX;
+  if (url.origin !== ORIGIN || !url.pathname.startsWith(prefix)) return failure(404, 'NOT_FOUND');
   // Pausing new advertising must still accept earned, delayed callbacks for
   // already enrolled members. Retain callback credentials and policy on pause.
   if (!callbackConfigured(env)) return failure(503, 'WAITING_FOR_CONFIGURATION');
-  const secret = url.pathname.slice(CALLBACK_PREFIX.length);
+  const secret = url.pathname.slice(prefix.length);
   if (!/^[0-9a-f]{64}$/.test(secret) || !equalFixed(secret, env.DP_TNK_CALLBACK_SECRET) || url.search) return failure(404, 'NOT_FOUND');
   if (request.method !== 'POST') return failure(405, 'METHOD_NOT_ALLOWED');
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return failure(415, 'FORM_REQUIRED');
   let receipt;
-  try { receipt = await parsePostback(await readLimited(request), env.DP_TNK_APP_KEY); }
+  try { receipt = await parsePostback(await readLimited(request), env.DP_TNK_APP_KEY, dashboardTest); }
   catch (error) { return failure([400,403,413].includes(error?.status) ? error.status : 503, 'CALLBACK_NOT_ACCEPTED'); }
-  const db = env.DB, placement = env.DP_TNK_APP_ID;
+  const db = env.DB, placement = placementKey(env.DP_TNK_APP_ID);
   try {
+    if (dashboardTest) return await recordDashboardTest(db, placement, receipt);
     // D1 batch is transactional. A failure rolls back receipt, points and source
     // attribution together. No cash allocation is authorized by this batch.
     const result = await db.batch([

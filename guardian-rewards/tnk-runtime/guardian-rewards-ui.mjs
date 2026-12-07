@@ -11,9 +11,12 @@ export function safeTnkOfferwallUrl(value) {
   try {
     const url = new URL(value);
     const names = [...url.searchParams.keys()].sort();
+    const appId = url.searchParams.get('app_id') || '';
+    const validId = /^[A-Za-z0-9_-]{1,32}$/.test(appId) ||
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(appId);
     if (url.origin !== 'https://api3.tnkfactory.com' || url.pathname !== '/tnk/offerwall.web.main' ||
         url.username || url.password || url.hash || names.join(',') !== 'app_id,md_user_nm' ||
-        !/^[A-Za-z0-9_-]{1,32}$/.test(url.searchParams.get('app_id') || '') ||
+        !validId ||
         !/^dp_[A-Za-z0-9_-]{32}$/.test(url.searchParams.get('md_user_nm') || '')) return null;
     return url.href;
   } catch { return null; }

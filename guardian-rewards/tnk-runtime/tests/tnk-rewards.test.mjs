@@ -13,7 +13,7 @@ const scope = {role: 'guardian', clinic, hospitalId: hospital, roomId};
 let schema;
 const nativeDigest = crypto.subtle.digest.bind(crypto.subtle);
 before(async () => {
-  schema = (await Promise.all(['0015_guest_room_store.sql', '0031_tnk_rewards.sql'].map(file => readFile(new URL('../drizzle/' + file, import.meta.url), 'utf8')))).join('\n');
+  schema = (await Promise.all(['0015_guest_room_store.sql', '0031_tnk_rewards.sql', '0032_tnk_dashboard_test_receipts.sql'].map(file => readFile(new URL('../drizzle/' + file, import.meta.url), 'utf8')))).join('\n');
   // Node lacks Workers' documented MD5 WebCrypto extension. Only this legacy
   // digest is adapted; production code and real SQLite transactions run intact.
   crypto.subtle.digest = async (algorithm, data) => String(algorithm).toUpperCase() === 'MD5'
@@ -73,7 +73,8 @@ function fixture() {
   };
   const callback = (params, options = {}) => {
     const method = options.method || 'POST';
-    return handleTnkCallback(new Request(origin + '/api/rewards/tnk/callback/' + (options.secret || env.DP_TNK_CALLBACK_SECRET) + (options.query || ''),
+    const endpoint = options.diagnostic ? 'callback-test' : 'callback';
+    return handleTnkCallback(new Request((options.origin || origin) + '/api/rewards/tnk/' + endpoint + '/' + (options.secret || env.DP_TNK_CALLBACK_SECRET) + (options.query || ''),
       {method, headers: {'content-type': 'application/x-www-form-urlencoded; charset=UTF-8', ...options.headers},
         ...(method === 'POST' ? {body: options.bytes ?? params.toString(), ...(options.duplex ? {duplex: 'half'} : {})} : {})}), options.env || env);
   };
@@ -86,6 +87,88 @@ const launch = async f => {
   return response.json();
 };
 const countFinancial = f => ['dp_tnk_receipts', 'dp_tnk_point_ledger', 'dp_tnk_hospital_attribution_pending'].map(table => f.count(table));
+
+test('dashboard tests authenticate, deduplicate and detect changes without enrolling a member or touching financial tables', async () => {
+  const f = fixture(), options = {diagnostic: true};
+  f.env.DP_TNK_MODE = 'off'; delete f.env.DP_TNK_APPROVED;
+  for (const [index, token] of ['dp_qa_tnk_dashboard', 'dp_' + '0'.repeat(32)].entries()) {
+    const fields = {seq_id: 'TNK-test:' + index};
+    const params = f.parameters(token, fields);
+    const responses = await Promise.all(Array.from({length: 3}, () => f.callback(params, options)));
+    assert.deepEqual(responses.map(response => response.status), [200, 200, 200]);
+    const bodies = await Promise.all(responses.map(response => response.json()));
+    assert.equal(bodies.every(body => body.status === 'TEST_RECEIVED'), true);
+    assert.equal(bodies.filter(body => !body.duplicate).length, 1);
+    assert.equal((await f.callback(f.parameters(token, {...fields, pay_pnt: '126'}), options)).status, 409);
+    assert.equal((await f.callback(params)).status, 403);
+  }
+  assert.equal(f.count('dp_tnk_dashboard_test_receipts'), 2);
+  assert.equal(f.count('dp_tnk_participants'), 0);
+  assert.deepEqual(countFinancial(f), [0, 0, 0]);
+  f.sql.close();
+});
+
+test('valid enrolled member, foreign host, wrong secret or signature, invalid amount and oversized requests cannot enter dashboard test receipts', async () => {
+  const f = fixture(), {participantToken} = await launch(f), valid = f.parameters('dp_qa_tnk_dashboard');
+  const diagnostic = {diagnostic: true};
+  assert.equal((await f.callback(f.parameters(participantToken), diagnostic)).status, 403);
+  assert.equal((await f.callback(valid, {...diagnostic, origin: 'https://invalid.example'})).status, 404);
+  assert.equal((await f.callback(valid, {...diagnostic, secret: 'c'.repeat(64)})).status, 404);
+  assert.equal((await f.callback(valid, {...diagnostic, query: '?fake=1'})).status, 404);
+  const badCheck = new URLSearchParams(valid); badCheck.set('md_chk', '0'.repeat(32));
+  assert.equal((await f.callback(badCheck, diagnostic)).status, 403);
+  assert.equal((await f.callback(f.parameters('dp_qa_tnk_dashboard', {pay_pnt:'-1'}), diagnostic)).status, 400);
+  assert.equal((await f.callback(valid, {...diagnostic, bytes: 'a'.repeat(16385)})).status, 413);
+  assert.equal(f.count('dp_tnk_dashboard_test_receipts'), 0);
+  assert.deepEqual(countFinancial(f), [0, 0, 0]);
+  f.sql.exec('DROP TABLE dp_tnk_dashboard_test_receipts');
+  assert.equal((await f.callback(valid, diagnostic)).status, 503);
+  assert.deepEqual(countFinancial(f), [0, 0, 0]);
+  f.sql.close();
+});
+
+test('observed dashboard payload with one point, integral decimal won, pay_cnt and no action is idempotent and differs from action zero', async () => {
+  const f = fixture();
+  const params = f.parameters('dp_qa_tnk_dashboard', {seq_id: 'observed-format', pay_pnt: '1', pay_amt: '1.0', pay_cnt: '1'});
+  params.delete('actn_id');
+  const opts = {diagnostic: true};
+  const received = await f.callback(params, opts);
+  assert.equal(received.status, 200);
+  assert.equal((await received.json()).duplicate, false);
+  params.set('pay_amt', '1');
+  const duplicate = await f.callback(params, opts);
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json()).duplicate, true);
+  params.set('pay_amt', '1.0001');
+  assert.equal((await f.callback(params, opts)).status, 400);
+  params.set('pay_amt', '1.00');
+  params.set('actn_id', '0');
+  assert.equal((await f.callback(params, opts)).status, 409);
+  params.set('actn_id', '9');
+  assert.equal((await f.callback(params, opts)).status, 400);
+  assert.equal(f.count('dp_tnk_dashboard_test_receipts'), 1);
+  assert.deepEqual(countFinancial(f), [0, 0, 0]);
+  f.sql.close();
+});
+
+test('live integral decimal won preserves exact long precision while missing actions and nonintegral amounts cannot credit', async () => {
+  const f = fixture(), {participantToken} = await launch(f);
+  const params = f.parameters(participantToken, {pay_amt: '9223372036854775807.0'});
+  params.delete('actn_id');
+  assert.equal((await f.callback(params)).status, 400);
+  params.set('actn_id', '4'); params.set('pay_amt', '1.02');
+  assert.equal((await f.callback(params)).status, 400);
+  assert.deepEqual(countFinancial(f), [0, 0, 0]);
+  params.set('pay_amt', '9223372036854775807.0');
+  assert.equal((await f.callback(params)).status, 200);
+  params.set('pay_amt', '9223372036854775807');
+  const replay = await f.callback(params);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).duplicate, true);
+  assert.equal(f.sql.prepare('SELECT publisher_won FROM dp_tnk_receipts').get().publisher_won, '9223372036854775807');
+  assert.deepEqual(countFinancial(f), [1, 1, 1]);
+  f.sql.close();
+});
 
 test('all required configuration gates are necessary, default OFF reads actual zero and never enrolls a member', async () => {
   const f = fixture();
@@ -289,5 +372,27 @@ test('idempotency is scoped to placement and balance aggregates the same guardia
   assert.equal((await f.callback(f.parameters(second.participantToken))).status, 200);
   assert.deepEqual(countFinancial(f), [2, 2, 2]);
   assert.equal((await (await f.guardian()).json()).balancePoints, '250');
+  f.sql.close();
+});
+
+test('issued UUID App IDs round-trip verbatim to TNK and fit the deployed 32-character SQL namespace without aliasing existing keys', async () => {
+  const f = fixture(), uuid = 'FA123456-0011-2233-4455-66778899aabb';
+  for (const invalid of ['x'.repeat(33), 'FA123456-0011-2233-4455-66778899aabZ', '~abc', uuid + '0']) {
+    assert.equal(tnkReadiness({...f.env, DP_TNK_APP_ID: invalid}).available, false);
+  }
+  f.env.DP_TNK_APP_ID = uuid;
+  const u = await launch(f);
+  assert.equal(new URL(u.url).searchParams.get('app_id'), uuid);
+  assert.equal((await f.callback(f.parameters(u.participantToken))).status, 200);
+  const key = f.sql.prepare('SELECT placement FROM dp_tnk_participants').get().placement;
+  assert.match(key, /^~[A-Za-z0-9_-]{22}$/);
+  assert.equal(Buffer.from(key.slice(1), 'base64url').toString('hex'), uuid.replaceAll('-', '').toLowerCase());
+  f.env.DP_TNK_APP_ID = uuid.toLowerCase();
+  assert.equal((await launch(f)).participantToken, u.participantToken);
+  f.env.DP_TNK_APP_ID = uuid.replaceAll('-', '').toLowerCase();
+  const compact = await launch(f);
+  assert.notEqual(compact.participantToken, u.participantToken);
+  assert.equal((await f.callback(f.parameters(compact.participantToken))).status, 200);
+  assert.deepEqual(countFinancial(f), [2, 2, 2]);
   f.sql.close();
 });
