@@ -1,0 +1,592 @@
+diff --git a/branded-25si-transport.mjs b/branded-25si-transport.mjs
+index c1510c5..bdaa8f8 100644
+--- a/branded-25si-transport.mjs
++++ b/branded-25si-transport.mjs
+@@ -6,5 +6,6 @@ const brand25Allowed=new Map([
+  ['/api/direct-care/chat/chat-text',['GET']], ['/api/direct-care/chat/media',['POST']],
+  ['/api/direct-care/chat/voice-preview',['POST']], ['/api/direct-care/chat/bookings',['GET','POST','PATCH','DELETE']],
+- ['/api/direct-care/chat/news',['GET']]
++ ['/api/direct-care/chat/news',['GET']],
++ ['/api/direct-care/chat/rewards/status',['GET']], ['/api/direct-care/chat/rewards/launch',['POST']]
+ ]);
+ const brand25ContentHeaders=new Set(['authorization','content-type','x-media-bytes','x-media-id']);
+@@ -17,4 +18,6 @@ export async function brand25Transport(request,env,dispatch) {
+  if(env.DP_BRANDED_25SI!=='on'||request.headers.get('origin')!==brand25Host||!(isMedia?['GET']:isPair?['POST']:brand25Allowed.get(inner))?.includes(method))return new Response(null,{status:403,headers:brand25Lock});
+  const headers={...brand25Lock,'access-control-allow-origin':brand25Host};
++ const isReward=inner.startsWith('/api/direct-care/chat/rewards/');
++ const contentHeaders=isReward?new Set(['authorization','content-type','x-drpet-tnk-pilot']):brand25ContentHeaders;
+  const q=u.searchParams, chat=inner.includes('/chat/');
+  if([...q.keys()].some(key=>!['clinic',...(chat?['room','side',...((inner.endsWith('/news')||inner.endsWith('/bookings')||inner.endsWith('/messages'))?['id','cursor','after']:[])]:[])].includes(key))||q.getAll('clinic').length!==1||q.get('clinic')!==brand25Clinic||
+@@ -22,10 +25,11 @@ export async function brand25Transport(request,env,dispatch) {
+  if(request.method==='OPTIONS'){
+   const keys=(request.headers.get('access-control-request-headers')||'').toLowerCase().split(',').map(x=>x.trim()).filter(Boolean);
+-  if(keys.some(x=>!brand25ContentHeaders.has(x)))return new Response(null,{status:403,headers});
+-  return new Response(null,{status:204,headers:{...headers,'access-control-allow-methods':method,'access-control-allow-headers':[...brand25ContentHeaders].join(', '),'access-control-max-age':'60'}});
++  if(keys.some(x=>!contentHeaders.has(x)))return new Response(null,{status:403,headers});
++  return new Response(null,{status:204,headers:{...headers,'access-control-allow-methods':method,'access-control-allow-headers':[...contentHeaders].join(', '),'access-control-max-age':'60'}});
+  }
+  if(!isPair&&inner!=='/api/direct-care/notice'&&!/^Bearer [a-f0-9]{64}$/.test(request.headers.get('authorization')||''))return new Response(null,{status:401,headers});
++ if(isReward&&request.headers.get('x-drpet-tnk-pilot')!=='enrolled')return new Response(null,{status:403,headers});
+  const accepted=new Headers({origin:u.origin});
+- for(const key of [...brand25ContentHeaders,'cf-connecting-ip'])if(request.headers.has(key))accepted.set(key,request.headers.get(key));
++ for(const key of [...contentHeaders,'cf-connecting-ip'])if(request.headers.has(key))accepted.set(key,request.headers.get(key));
+  if(inner==='/api/direct-care/notice')accepted.delete('authorization');
+  const hasBody=request.body!==null&&method!=='GET';
+diff --git a/build.mjs b/build.mjs
+index 4933fb5..815a033 100644
+--- a/build.mjs
++++ b/build.mjs
+@@ -71,6 +71,7 @@ const qrModules = await Promise.all(qrNames.map(async name=>
+ const tnkQrScript = 'const tnkVendorModules={'+qrModules.join(',')+'}, tnkVendorCache={};\n'+
+   'function tnkVendorLoad(name){if(!tnkVendorCache[name]){const module={exports:{}};tnkVendorCache[name]=module;tnkVendorModules[name](module,module.exports,tnkVendorLoad);}return tnkVendorCache[name].exports;}';
++const tnkPilotEntryClient=moduleBody(await read('tnk-pilot-entry.mjs'));
+ const tnkPilotAssets = {page:await read('tnk-pilot-entry.html'),notice:await read('vendor/guardian-qr/LICENSE'),
+-  client:[tnkPilotSession,nativeQrClient,tnkQrScript,moduleBody(await read('tnk-pilot-entry.mjs')),
++  client:[tnkPilotSession,nativeQrClient,tnkQrScript,tnkPilotEntryClient,
+     "mountTnkPilotEntry(window,window.location.pathname==='/care/appang-test/'?captureAppangPilotInvite:captureTnkPilotInvite,verifiedQrSessions,tnkVendorLoad('./index'));"].join('\n')};
+ const appangPilotPage=tnkPilotAssets.page.replaceAll('TNK 테스트 광고 참여','앱팡 테스트 광고 참여')
+@@ -78,4 +79,5 @@ const appangPilotPage=tnkPilotAssets.page.replaceAll('TNK 테스트 광고 참
+   .replace('동의 후 TNK의 ‘Tnk Reward Test (Web)’에 참여하고 같은 방에서 테스트 포인트를 확인할 수 있어요.','기존 테스트 방에서 앱팡 참여에 별도로 동의한 뒤 테스트 광고와 최근 테스트 적립을 확인할 수 있어요.');
+ const guardianWelcomeAssets={
++ rewardClient:[tnkPilotSession,nativeQrClient,tnkPilotEntryClient,'void mountGuardianRewardWelcome(window,captureWelcomeTnkInvite,verifiedQrSessions);'].join('\n'),
+  eziQrHtml:await read('care-welcome-ezi-qr.html'),
+  newsServiceWorker:await read('clinic-news-sw.js'),
+@@ -301,8 +303,8 @@ export default {async fetch(request,env,ctx){
+  if(path.startsWith('/api/rewards/appang/callback-test/'))return handleAppangCallback(request,env);
+  if(path.startsWith('/api/rewards/tnk/callback/')||path.startsWith('/api/rewards/tnk/callback-test/'))return handleTnkCallback(request,env);
+- if(path.startsWith('/care/appang-test/')||path.startsWith('/care/tnk-test/')){
++ if(path.startsWith('/care/appang-test/')||path.startsWith('/care/tnk-test/')||path==='/care/reward-test/'){
+   const assets={'/care/tnk-test/':['page','text/html'],'/care/tnk-test/entry.mjs':['client','text/javascript'],'/care/tnk-test/qr-license.txt':['notice','text/plain']};
+   const appangEntry=path.startsWith('/care/appang-test/');
+-  const assetPath=appangEntry?path.replace('/care/appang-test/','/care/tnk-test/'):path;
++  const assetPath=path==='/care/reward-test/'?'/care/tnk-test/':appangEntry?path.replace('/care/appang-test/','/care/tnk-test/'):path;
+   if(!Object.hasOwn(assets,assetPath)||new URL(request.url).search)return new Response(null,{status:404,headers:security});
+   if(request.method!=='GET')return new Response(null,{status:405,headers:{...security,allow:'GET'}});
+@@ -320,4 +322,5 @@ export default {async fetch(request,env,ctx){
+  }
+  if(path==='/guardian-welcome.webp')return new Response(Uint8Array.from(atob(GUARDIAN_ASSETS.banner),c=>c.charCodeAt(0)),{headers:{...security,'content-type':'image/webp'}});
++ if(path==='/guardian-welcome-rewards.mjs')return new Response(GUARDIAN_ASSETS.rewardClient,{headers:{...security,'content-type':'text/javascript; charset=utf-8'}});
+  if(path==='/guardian-welcome.mjs')return new Response(GUARDIAN_ASSETS.client,{headers:{...security,'content-type':'text/javascript; charset=utf-8'}});
+  if(path==='/care/owner/frame/'&&request.method==='GET')return new Response(careReviewPage(DIRECT_CHAT_PAGE).replace('/client-openai-v1.js','/owner-direct-frame.mjs?v=20261130-owner-portals').replace('</head>',CHAT_COPY_STYLE+${JSON.stringify(ownerHandheldStyle)}+'</head>').replace('</head>','<style>html.ezi-owner-portrait .chat{max-width:none}html.ezi-owner-portrait #owner-welcome .welcome-intro,html.ezi-owner-portrait #owner-top-tools,html.ezi-owner-portrait #chat-scroll{cursor:move}html.ezi-owner-portrait #messages .message{cursor:auto}.ezi-owner-float-tools{display:inline-flex;align-items:center;gap:3px;flex:none;margin-left:4px;order:100}.ezi-owner-float-tools[hidden]{display:none!important}.ezi-owner-float-action{background:#f4fbf8;border:1px solid #c7dbd3;color:#234c40;border-radius:50%;width:27px;height:27px;padding:0;font:20px/1 system-ui;cursor:pointer}.ezi-owner-float-move{cursor:move;touch-action:none;font-size:15px}.ezi-owner-float-action:focus-visible{outline:2px solid #45695b}</style></head>').replace('class="exit-label" aria-hidden="true">전체 화면 닫기','class="exit-label" aria-hidden="true">×'),{headers:{...security,'content-type':'text/html; charset=utf-8','content-security-policy':security['content-security-policy'].replace("frame-ancestors 'none'","frame-ancestors "+ownerPortalOrigins.join(' '))}});
+diff --git a/care-welcome-ezi-qr.html b/care-welcome-ezi-qr.html
+index b69c106..fdf321f 100644
+--- a/care-welcome-ezi-qr.html
++++ b/care-welcome-ezi-qr.html
+@@ -1,4 +1,4 @@
+ <!doctype html>
+-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="robots" content="noindex,nofollow"><title>24시 보호자 건강관리실</title><link rel="stylesheet" href="/review.css"><link rel="stylesheet" href="/ready.css"><link rel="stylesheet" href="/direct-care.css"><link rel="stylesheet" href="/care-welcome-ezi-qr.css?v=20261129-ezi-pc-code4"><script type="module" src="/guardian-welcome.mjs"></script></head>
++<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="robots" content="noindex,nofollow"><title>24시 보호자 건강관리실</title><link rel="stylesheet" href="/review.css"><link rel="stylesheet" href="/ready.css"><link rel="stylesheet" href="/direct-care.css"><link rel="stylesheet" href="/care-welcome-ezi-qr.css?v=20261129-ezi-pc-code4"><script type="module" src="/guardian-welcome-rewards.mjs"></script><script type="module" src="/guardian-welcome.mjs"></script></head>
+ <body data-direct-care data-welcome data-device-pair="off" data-mobile-expanded="true">
+ <main class="wrap">
+@@ -6,4 +6,5 @@
+   <section class="hero direct-hero" aria-labelledby="welcome-title">
+    <div class="welcome-topline"><small id="welcome-clinic">동물병원</small><div class="welcome-top-actions"><a id="welcome-home" href="https://doctorpet-hospital-directory.suppoess77.chatgpt.site/">병원 홈페이지</a><button id="welcome-fullview" type="button" hidden>전체 화면 보기</button></div></div><p id="welcome-fullview-hint" role="status" hidden></p>
++   <section id="reward-home" aria-label="TNK 시험 포인트 적립" aria-live="polite" hidden></section>
+    <div class="welcome-hero-copy"><h1 id="welcome-title">24시 보호자 건강관리실</h1></div>
+    <figure class="welcome-banner">
+diff --git a/care-welcome.html b/care-welcome.html
+index f9bbef7..6cb2d80 100644
+--- a/care-welcome.html
++++ b/care-welcome.html
+@@ -1,4 +1,4 @@
+ <!doctype html>
+-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="robots" content="noindex,nofollow"><title>24시 보호자 건강관리실</title><link rel="stylesheet" href="/review.css"><link rel="stylesheet" href="/ready.css"><link rel="stylesheet" href="/direct-care.css"><link rel="stylesheet" href="/care-welcome.css?v=20261128-welcome-header-right"><script type="module" src="/guardian-welcome.mjs"></script></head>
++<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="robots" content="noindex,nofollow"><title>24시 보호자 건강관리실</title><link rel="stylesheet" href="/review.css"><link rel="stylesheet" href="/ready.css"><link rel="stylesheet" href="/direct-care.css"><link rel="stylesheet" href="/care-welcome.css?v=20261128-welcome-header-right"><script type="module" src="/guardian-welcome-rewards.mjs"></script><script type="module" src="/guardian-welcome.mjs"></script></head>
+ <body data-direct-care data-welcome data-mobile-expanded="true">
+ <main class="wrap">
+@@ -6,4 +6,5 @@
+   <section class="hero direct-hero" aria-labelledby="welcome-title">
+    <div class="welcome-topline"><small id="welcome-clinic">동물병원</small><div class="welcome-top-actions"><a id="welcome-home" href="https://doctorpet-hospital-directory.suppoess77.chatgpt.site/">병원 홈페이지</a><button id="welcome-fullview" type="button" hidden>전체 화면 보기</button></div></div><p id="welcome-fullview-hint" role="status" hidden></p>
++   <section id="reward-home" aria-label="TNK 시험 포인트 적립" aria-live="polite" hidden></section>
+    <div class="welcome-hero-copy"><h1 id="welcome-title">24시 보호자 건강관리실</h1></div>
+    <figure class="welcome-banner">
+diff --git a/direct-care.css b/direct-care.css
+index 2ec0fd3..a10c686 100644
+--- a/direct-care.css
++++ b/direct-care.css
+@@ -25,2 +25,13 @@
+ [data-direct-care] #direct-retry{min-height:46px}
+ body[data-direct-care]{min-height:100vh;min-height:100dvh}
++
++body[data-welcome] #reward-home{width:100%;margin:10px 0;padding:16px;background:#f3f8f5;border:1px solid #adc8bb;border-radius:14px;color:#213f32;box-sizing:border-box;text-align:left;font:400 16px/1.5 system-ui}
++#reward-home h2,#reward-home h3,#reward-home p,#reward-home strong{margin:0 0 6px;color:inherit}
++#reward-home strong{display:block;font-size:22px}
++#reward-home article{margin:10px 0}
++#reward-home label{display:flex;align-items:flex-start;gap:8px;margin:10px 0;text-align:left;font-size:15px}
++#reward-home input[type=checkbox]{width:20px;height:20px;flex:none;margin:2px 0}
++#reward-home button,#reward-home a.action{display:block;width:100%;box-sizing:border-box;min-height:44px;padding:8px 12px;margin:6px 0;background:white;border:1px solid #8aa99a;border-radius:8px;color:#264d3b;text-align:center;font:650 16px/1.4 system-ui}
++#reward-home .primary{background:#27583f;color:#fff}
++#reward-home button:disabled{color:#66756e;background:#eef1ef}
++#reward-home[hidden],#reward-home [hidden]{display:none!important}
+diff --git a/guardian-reward-home.test.mjs b/guardian-reward-home.test.mjs
+new file mode 100644
+index 0000000..65e631b
+--- /dev/null
++++ b/guardian-reward-home.test.mjs
+@@ -0,0 +1,90 @@
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {rewardHomeScope,rewardHomeRequest,rewardHomeDestination,rewardHomeStatus} from './tnk-pilot-entry.mjs';
++const origin='https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.site',token='a'.repeat(64),invite='b'.repeat(64);
++const path='/care/welcome/chat/?clinic=310000001019980001&room=pair-'+'1'.repeat(32)+'&action=tnk-pilot#'+token;
++test('existing authenticated room only',()=>{const s=rewardHomeScope(path,origin);assert.equal(s.token,token);for(const p of ['https://evil.invalid'+path,path.replace('room=','hospital=x&room='),path.replace(token,'short'),path.replace('tnk-pilot','other')])assert.throws(()=>rewardHomeScope(p,origin));});
++test('direct authenticated APIs and separate consent without visiting chat',()=>{const s=rewardHomeScope(path,origin);for(const provider of ['tnk','appang']){const r=rewardHomeRequest(s,provider,'status',invite);assert.equal(r.options.method,'GET');assert.equal(r.path.includes(token),false);assert.equal(r.path.includes(invite),false);assert.equal(r.options.headers.authorization,'Bearer '+token);assert.throws(()=>rewardHomeRequest(s,provider,'launch',invite));const l=rewardHomeRequest(s,provider,'launch',invite,true);assert.equal(l.options.method,'POST');assert.equal(JSON.parse(l.options.body).consent,true);}});
++test('only official test destinations',()=>{const tnk='https://api3.tnkfactory.com/tnk/offerwall.web.main?app_id=test&md_user_nm=dp_'+'x'.repeat(32);const id='ap_'+'1'.repeat(32),app='https://ow.appang.kr/oww?ak='+'x'.repeat(32)+'&uid='+id+'&ud='+id+'&tm=1';assert.equal(rewardHomeDestination('tnk',tnk),tnk);assert.equal(rewardHomeDestination('appang',app),app);assert.equal(rewardHomeDestination('appang',app.replace('tm=1','tm=0')),null);assert.equal(rewardHomeDestination('tnk',tnk+'&other=x'),null);assert.equal(rewardHomeDestination('tnk',app),null);});
++test('test status never invents a balance or activates paid advertising',()=>{assert.equal(rewardHomeStatus('tnk',{provider:'tnk',available:false,status:'WAITING_FOR_CONFIGURATION',pilotAvailable:true,testBalancePoints:'100'}).points,'100');assert.equal(rewardHomeStatus('tnk',{provider:'tnk',available:true,status:'READY',pilotAvailable:true,testBalancePoints:'100'}).ready,false);assert.equal(rewardHomeStatus('appang',{provider:'appang',mode:'TEST_ONLY',status:'WAITING_FOR_CONFIGURATION',available:false}).ready,false);assert.throws(()=>rewardHomeStatus('tnk',{provider:'tnk',available:false,status:'WAITING_FOR_CONFIGURATION',testBalancePoints:'-1'}));});
++
++import {captureTnkPilotInvite,captureAppangPilotInvite} from './tnk-pilot-session.mjs';
++test('new Galaxy entry reuses the in-scope TNK invite and strips the fragment',()=>{
++  const data=new Map(); let cleaned;
++  const win={location:{origin,pathname:'/care/reward-test/',hash:'#invite='+invite},history:{replaceState(_a,_b,p){cleaned=p;}},sessionStorage:{setItem(k,v){data.set(k,v);},getItem(k){return data.get(k);},removeItem(k){data.delete(k);}}};
++  assert.equal(captureAppangPilotInvite(win),''); assert.equal(captureTnkPilotInvite(win),invite);
++  assert.equal(cleaned,'/care/reward-test/'); assert.equal(data.size,1);
++  win.location.hash=''; assert.equal(captureTnkPilotInvite(win),invite);
++});
++
++import {mountGuardianRewardWelcome,rewardHomeDesktop} from './tnk-pilot-entry.mjs';
++import {captureWelcomeTnkInvite} from './tnk-pilot-session.mjs';
++import {brand25Transport} from './branded-25si-transport.mjs';
++import {readFileSync} from 'node:fs';
++
++test('the branded bridge relays only an enrolled guardian request, never an enrollment or live launch',async()=>{
++  const base=origin+'/api/branded-25si/api/direct-care/chat/rewards/';
++  const params='?clinic=310000001019980001&room=pair-'+'1'.repeat(32)+'&side=guardian';
++  const headers={origin:'https://drpet.kr',authorization:'Bearer '+token,'x-drpet-tnk-pilot':'enrolled','content-type':'application/json'};
++  const env={DP_BRANDED_25SI:'on'}, posts=[];
++  const dispatch=async req=>{posts.push(req);return Response.json({ok:true});};
++  const call=(endpoint,options)=>brand25Transport(new Request(base+endpoint+params,options),env,dispatch);
++  const pre=await call('launch',{method:'OPTIONS',headers:{origin:'https://drpet.kr','access-control-request-method':'POST','access-control-request-headers':'authorization,content-type,x-drpet-tnk-pilot'}});
++  assert.equal(pre.status,204);
++  assert.equal((await call('status',{headers})).status,200);
++  assert.equal((await call('launch',{method:'POST',headers,body:'{"consent":true}'})).status,200);
++  assert.equal(posts.length,2);assert.equal(posts[1].headers.get('x-drpet-tnk-pilot'),'enrolled');
++  assert.equal(posts[1].headers.get('origin'),origin);
++  for(const invalid of [{...headers,'x-drpet-tnk-pilot':invite},{origin:'https://drpet.kr',authorization:'Bearer '+token},{...headers,origin:'https://example.com'}]){
++    assert.equal((await call('launch',{method:'POST',headers:invalid,body:'{"consent":true}'})).status,403);
++  }
++  assert.equal(posts.length,2);
++});
++
++test('the regular guardian page keeps the clinic parameter when consuming an invitation and leaves pairing fragments alone',()=>{
++  let replaced;
++  const values=new Map(), pathname='/care/welcome/', search='?clinic=310000001019980001&rewards=tnk';
++  const win={location:{origin,pathname,search,hash:'#invite='+invite},history:{state:{existing:true},replaceState(_s,_t,p){replaced=p;}},
++    sessionStorage:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)}};
++  assert.equal(captureWelcomeTnkInvite(win),invite);assert.equal(replaced,pathname+search);
++  replaced=null;win.location.hash='#connect='+'a'.repeat(32);assert.equal(captureWelcomeTnkInvite(win),invite);assert.equal(replaced,null);
++  for(const file of ['care-welcome.html','care-welcome-ezi-qr.html']){
++    const page=readFileSync(new URL(file,import.meta.url),'utf8');
++    assert.ok(page.indexOf('id="reward-home"')<page.indexOf('id="welcome-title"'));
++    assert.match(page,/src="\/guardian-welcome-rewards.mjs"/);
++  }
++});
++
++test('mobile and tablet with a pointer open the official offerwall in the same tab on one consented click',async()=>{
++  const statuses=[],navigations=[];
++  class Element {
++    constructor(tag){this.tag=tag;this.children=[];this.hidden=false;this.isConnected=true;}
++    append(child){this.children.push(child);}
++    replaceChildren(){this.children=[];}
++    setAttribute(){} removeAttribute(name){delete this[name];}
++    walk(){return [this,...this.children.flatMap(child=>child.walk())];}
++  }
++  const panel=new Element('section');
++  const room='pair-'+'1'.repeat(32),clinic='310000001019980001';
++  const dest='https://api3.tnkfactory.com/tnk/offerwall.web.main?app_id=test&md_user_nm=dp_'+'x'.repeat(32);
++  const win={document:{getElementById:()=>panel,createElement:tag=>new Element(tag)},
++    location:{origin,pathname:'/care/welcome/',search:'?clinic='+clinic,assign:value=>navigations.push(value)},
++    navigator:{userAgent:'Mozilla/5.0 (Linux; Android 14; SM-S911N)'},matchMedia:()=>({matches:true}),
++    localStorage:{getItem:()=>token},sessionStorage:{getItem:()=>null},
++    fetch:async(url,opts)=>{
++      if(url.startsWith('/api/guardian/intake'))return Response.json({stage:'ready',room:{id:room,pet:'시험'}});
++      statuses.push([url,opts]);assert.equal(opts.headers['X-DrPet-TNK-Pilot'],'enrolled');
++      return Response.json(opts.method==='GET'?{provider:'tnk',available:false,status:'WAITING_FOR_CONFIGURATION',pilotAvailable:true,testBalancePoints:'0'}:
++        {provider:'tnk',mode:'TEST_PILOT',status:'TEST_PILOT',url:dest});
++    }};
++  assert.equal(rewardHomeDesktop(win),false);
++  assert.equal(rewardHomeDesktop({...win,navigator:{platform:'MacIntel',maxTouchPoints:5}}),false);
++  assert.equal(rewardHomeDesktop({...win,navigator:{userAgent:'Desktop',maxTouchPoints:0}}),true);
++  await mountGuardianRewardWelcome(win,()=>'',()=>[]);await new Promise(resolve=>setImmediate(resolve));
++  const check=panel.walk().find(node=>node.type==='checkbox'), launch=panel.walk().find(node=>node.textContent==='TNK 시험 광고 열기');
++  assert.ok(check);assert.equal(launch.disabled,true);assert.equal(statuses.length,1);
++  check.checked=true;check.onchange();assert.equal(launch.disabled,false);
++  launch.onclick();await new Promise(resolve=>setImmediate(resolve));
++  assert.equal(statuses[1][1].body,'{"consent":true}');assert.deepEqual(navigations,[dest]);
++  assert.equal(panel.walk().some(node=>node.textContent==='대화하기'),false);
++});
+diff --git a/guardian-welcome.mjs b/guardian-welcome.mjs
+index bb93693..717fa6c 100644
+--- a/guardian-welcome.mjs
++++ b/guardian-welcome.mjs
+@@ -144,5 +144,10 @@ async function boot(){
+  const token=getToken();let current='';
+  const pairing=document.body?.dataset.devicePair==='on';
+- const linkOptions={clinic,showRoom:(bearer,data)=>chat(bearer,data.room.id),fetchIntake:api,form};
++ const linkOptions={clinic,showRoom:(bearer,data)=>{
++  let rewardReturn=query.get('rewards')==='tnk';
++  try{rewardReturn=rewardReturn||Boolean(window.sessionStorage.getItem('dp-care:tnk-pilot:v1'));}catch{}
++  if(rewardReturn){location.reload();return;}
++  chat(bearer,data.room.id);
++ },fetchIntake:api,form};
+  if(pairing&&/^#(?:connect|receive)=[a-f0-9]{32}$/.test(location.hash)){
+   history.replaceState(null,'',location.pathname+location.search);
+diff --git a/tests/tnk-router-integration.test.mjs b/tests/tnk-router-integration.test.mjs
+index 83d7ad4..d420098 100644
+--- a/tests/tnk-router-integration.test.mjs
++++ b/tests/tnk-router-integration.test.mjs
+@@ -176,2 +176,37 @@ test('Appang cannot reuse an expired or missing independent invitation and repor
+   assert.equal((await f.call('appang/launch',{appang:value,body:{provider:'appang',consent:true}})).status,503);
+ });
++
++test('ordinary first-party guardian link resumes just the previously invited room within its active window',async t=>{
++  const pilot='9'.repeat(64), appId='f1122334-1234-4d12-8ef4-0123456789aa';
++  const config={DP_TNK_POLICY_VERSION:'tnk-web-20261207-v1',DP_TNK_APP_ID:appId,
++    DP_TNK_APP_KEY:'synthetic-example-key',DP_TNK_CALLBACK_SECRET:'5'.repeat(64),
++    DP_TNK_PILOT_TOKEN:pilot,DP_TNK_PILOT_UNTIL:String(Date.now()+60_000)};
++  const f=fixture(t,config), resume={pilot:'enrolled'};
++  const count=table=>f.sqlite.prepare('SELECT count(*) AS n FROM '+table).get().n;
++  const status=async opts=>(await f.call('status',opts)).json();
++  assert.equal((await status(resume)).pilotAvailable,false);
++  assert.equal((await f.call('launch',resume)).status,403);
++  assert.equal(count('dp_tnk_pilot_room'),0);
++  const original=await (await f.call('launch',{pilot})).json();
++  const own=await status(resume);
++  assert.equal(own.pilotAvailable,true);
++  assert.equal(own.available,false);
++  assert.equal(own.testBalancePoints,'0');
++  assert.equal((await f.call('launch',{...resume,body:{consent:false}})).status,400);
++  const repeated=await (await f.call('launch',resume)).json();
++  assert.equal(repeated.mode,'TEST_PILOT');
++  assert.equal(repeated.url,original.url);
++  const {rewardHomeDestination}=await import('../tnk-pilot-entry.mjs');
++  assert.equal(rewardHomeDestination('tnk',repeated.url),repeated.url);
++  const other={...resume,room:foreignRoom,clinic:foreignClinic,token:foreignToken};
++  assert.equal((await status(other)).pilotAvailable,false);
++  assert.equal((await f.call('launch',other)).status,403);
++  assert.equal((await f.call('launch',{...resume,token:foreignToken})).status,404);
++  assert.equal(count('dp_tnk_pilot_room'),1);
++  for(const table of ['dp_tnk_pilot_points','dp_tnk_participants','dp_tnk_point_ledger'])assert.equal(count(table),0);
++  const expired=fixture(t,{...config,DP_TNK_PILOT_UNTIL:String(Date.now()-1)});
++  const registered=f.sqlite.prepare('SELECT * FROM dp_tnk_pilot_room').get();
++  expired.sqlite.prepare('INSERT INTO dp_tnk_pilot_room VALUES (?,?,?,?,?,?,?)').run(...Object.values(registered));
++  assert.equal((await (await expired.call('status',resume)).json()).pilotAvailable,false);
++  assert.equal((await expired.call('launch',resume)).status,403);
++});
+diff --git a/tnk-pilot-entry.html b/tnk-pilot-entry.html
+index 9a064f1..4613b4b 100644
+--- a/tnk-pilot-entry.html
++++ b/tnk-pilot-entry.html
+@@ -1,4 +1,3 @@
+-<!doctype html>
+-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>TNK 테스트 광고 참여 · 닥터펫</title>
+-<style>*{box-sizing:border-box}body{margin:0;background:#f3f8f5;color:#203b31;font:16px/1.65 system-ui,sans-serif}main{max-width:520px;margin:clamp(24px,8vh,80px) auto;padding:22px}h1{font-size:clamp(26px,6vw,34px);line-height:1.25}section{background:white;padding:20px;border-radius:16px;border:1px solid #c8dbd1}button,summary,a{font:inherit}button{width:100%;min-height:48px;text-align:left;background:#fff;color:#235541;border:1px solid #9ebcaf;border-radius:10px;padding:10px 14px;margin:4px 0;cursor:pointer}button:disabled{opacity:.55}summary{padding:12px 0;cursor:pointer;color:#365b47}canvas{display:block;width:min(100%,260px);height:auto;margin:auto;image-rendering:pixelated}p{margin:0 0 14px}a{color:#245944;display:inline-block;padding:10px 0}[hidden]{display:none!important}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #7852a3;outline-offset:3px}</style>
+-<script type="module" src="/care/tnk-test/entry.mjs"></script></head><body><main><h1>TNK 테스트 광고 참여</h1><p id="pilot-status" role="status" aria-live="polite">초대 링크를 확인하고 있어요.</p><section id="pilot-panel" hidden><p>이미 사용하는 건강관리실을 선택해 주세요. 동의 후 TNK의 ‘Tnk Reward Test (Web)’에 참여하고 같은 방에서 테스트 포인트를 확인할 수 있어요.</p><div id="pilot-clinics"></div><div id="pilot-rooms"></div><a id="pilot-recover" hidden>기존 건강관리실 연결하기</a></section><details id="pilot-qr" hidden><summary>휴대폰으로 열기</summary><p>건강관리실을 사용하는 휴대폰 카메라로 스캔해 주세요.</p><canvas id="pilot-canvas" aria-label="휴대폰 테스트 초대 QR 코드"></canvas></details></main></body></html>
++<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>닥터펫 보호자방 · 리워드 시험</title><style>
++*{box-sizing:border-box}body{margin:0;background:#f3f8f5;color:#203b31;font:16px/1.55 system-ui,sans-serif}main{max-width:540px;margin:auto;padding:18px 14px 40px}h1{font-size:28px;margin:8px 0}h2{font-size:21px;margin:8px 0}h3{font-size:18px;margin:0}p{margin:8px 0;overflow-wrap:anywhere}section,article{background:#fff;border:1px solid #c8dbd1;border-radius:14px;padding:16px;margin:10px 0}button,a.action{display:block;width:100%;min-height:46px;margin:6px 0;padding:9px 12px;border:1px solid #a0baab;border-radius:9px;background:#fff;color:#245944;font:700 16px/1.4 system-ui;text-align:center;text-decoration:none;cursor:pointer}button:disabled{color:#687970;background:#f1f4f2;cursor:default}.primary,a.primary{background:#245944;color:white}label{display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:12px 0}label input{width:20px;height:20px;flex:none}strong{font-size:24px;display:block}small{color:#4e675a}canvas{display:block;width:min(100%,260px);height:auto;margin:auto;image-rendering:pixelated}[hidden]{display:none!important}a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #7954a3;outline-offset:2px}
++</style><script type="module" src="/care/tnk-test/entry.mjs"></script></head><body><main><header><small>DoctorPet · 비공개 시험</small><h1>닥터펫 보호자방</h1><p>광고와 건강관리실은 별개입니다.</p></header><section id="reward-home" hidden></section><p id="pilot-status" role="status" aria-live="polite">시험 초대 확인 중</p><section id="pilot-panel" hidden><h2>기존 보호자 연결</h2><div id="pilot-clinics"></div><div id="pilot-rooms"></div><a id="pilot-recover" class="action" hidden>기존 건강관리실 연결하기</a></section><details id="pilot-qr" hidden><summary>휴대폰으로 열기</summary><canvas id="pilot-canvas" aria-label="비공개 시험 QR"></canvas></details></main></body></html>
+diff --git a/tnk-pilot-entry.mjs b/tnk-pilot-entry.mjs
+index 46fcd0e..ac2d932 100644
+--- a/tnk-pilot-entry.mjs
++++ b/tnk-pilot-entry.mjs
+@@ -4,7 +4,5 @@ const tnkPilotClinics = new Map([
+ ]);
+ 
+-function guardianPilotAction(win) {
+-  return win.location?.pathname === '/care/appang-test/' ? 'appang-pilot' : 'tnk-pilot';
+-}
++function guardianPilotAction(win){return win.location?.pathname==='/care/appang-test/'?'appang-pilot':'tnk-pilot';}
+ 
+ export async function tnkPilotRooms(win, clinic, qrCandidates) {
+@@ -36,7 +34,9 @@ export function mountTnkPilotEntry(win, capture, savedSessions, QRCode) {
+   const doc = win.document, get = id => doc.getElementById(id);
+   const invite = capture(win), status = get('pilot-status');
+-  if (!invite) { status.textContent = '초대 링크가 필요해요. 받은 링크를 건강관리실을 사용하는 브라우저에서 열어 주세요.'; return; }
++  if (!invite) {
++    status.textContent = '이미 참여한 보호자는 평소 사용하던 브라우저에서 병원을 선택해 주세요.';
++  }
+   const panel = get('pilot-panel'), clinics = get('pilot-clinics'), list = get('pilot-rooms'), recover = get('pilot-recover');
+-  status.textContent = '참여할 병원을 선택해 주세요.';
++  if (invite) status.textContent = '참여할 병원을 선택해 주세요.';
+   panel.hidden = false;
+   for (const [clinic,name] of tnkPilotClinics) {
+@@ -44,17 +44,18 @@ export function mountTnkPilotEntry(win, capture, savedSessions, QRCode) {
+     button.onclick = async () => {
+       for (const child of clinics.children) child.disabled = true;
++      const home=doc.getElementById('reward-home');home.hidden=true;home.replaceChildren();
+       status.textContent = '이 기기의 기존 보호자 방을 확인하고 있어요.'; recover.hidden = true; list.replaceChildren();
+       try {
+         const rooms = await tnkPilotRooms(win, clinic, savedSessions);
+-        if (rooms.length === 1) { win.location.assign(rooms[0].path); return; }
++        if (rooms.length === 1) { renderRewardHome(win,rooms[0]); status.textContent='기존 보호자 연결 완료'; return; }
+         if (rooms.length > 1) {
+           status.textContent = '테스트에 참여할 아이의 건강관리실을 선택해 주세요.';
+           for (const room of rooms) {
+             const choice = doc.createElement('button'); choice.type = 'button'; choice.textContent = room.label;
+-            choice.onclick = () => win.location.assign(room.path); list.append(choice);
++            choice.onclick = () => {renderRewardHome(win,room);status.textContent='기존 보호자 연결 완료';}; list.append(choice);
+           }
+         } else {
+           status.textContent = '이 브라우저에서 연결된 방을 찾을 수 없어요. 기존 방을 사용하던 브라우저에서 초대를 열거나 기기 연결을 이용해 주세요.';
+-          recover.href = '/care/welcome/?'+new URLSearchParams({clinic,action:guardianPilotAction(win)}); recover.hidden = false;
++          recover.href = '/care/welcome/?'+new URLSearchParams({clinic,...(guardianPilotAction(win)==='tnk-pilot'?{rewards:'tnk'}:{})}); recover.hidden = false;
+         }
+       } catch { status.textContent = '건강관리실을 확인하지 못했어요. 병원을 다시 눌러 주세요.'; }
+@@ -63,5 +64,5 @@ export function mountTnkPilotEntry(win, capture, savedSessions, QRCode) {
+     clinics.append(button);
+   }
+-  if (!win.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return;
++  if (!invite || !rewardHomeDesktop(win)) return;
+   const qrPanel = get('pilot-qr'), canvas = get('pilot-canvas');
+   try {
+@@ -76,2 +77,166 @@ export function mountTnkPilotEntry(win, capture, savedSessions, QRCode) {
+   } catch { /* The original invitation still works directly on the phone. */ }
+ }
++
++export function rewardHomeScope(path, origin) {
++  const expected='https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.site';
++  if(origin!==expected || typeof path!=='string')throw Error('ORIGIN');
++  const u=new URL(path,expected),q=u.searchParams,clinic=q.get('clinic'),room=q.get('room'),token=u.hash.slice(1);
++  if(u.origin!==expected||u.pathname!=='/care/welcome/chat/'||u.username||u.password||[...q.keys()].sort().join(',')!=='action,clinic,room'||!['310000001019980001','386000001020110005'].includes(clinic)||!/^pair-[a-f0-9]{32}$/.test(room||'')||!/^[a-f0-9]{64}$/.test(token)||!['tnk-pilot','appang-pilot'].includes(q.get('action')))throw Error('SCOPE');
++  return {clinic,room,token,chatPath:path};
++}
++export function rewardHomeRequest(scope,provider,operation,invite,consent=false) {
++  if(!['tnk','appang'].includes(provider)||!['status','launch'].includes(operation)||!scope||!['310000001019980001','386000001020110005'].includes(scope.clinic)||!/^pair-[a-f0-9]{32}$/.test(scope.room||'')||!/^[a-f0-9]{64}$/.test(scope.token||'')||!(/^[a-f0-9]{64}$/.test(invite||'')||provider==='tnk'&&invite==='enrolled'))throw Error('REQUEST');
++  if(operation==='launch'&&consent!==true)throw Error('CONSENT');
++  const path='/api/direct-care/chat/rewards/'+(provider==='appang'?'appang/':'')+operation+'?'+new URLSearchParams({clinic:scope.clinic,room:scope.room,side:'guardian'});
++  const options={method:operation==='status'?'GET':'POST',headers:{authorization:'Bearer '+scope.token,[provider==='tnk'?'X-DrPet-TNK-Pilot':'X-DrPet-Appang-Pilot']:invite},credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'};
++  if(operation==='launch'){options.headers['content-type']='application/json';options.body=JSON.stringify(provider==='tnk'?{consent:true}:{provider:'appang',consent:true});}
++  return {path,options};
++}
++export function rewardHomeDestination(provider,value) {
++  if(typeof value!=='string'||value.length>800)return null;
++  try {
++    const u=new URL(value),q=u.searchParams;
++    if(u.username||u.password||u.hash)return null;
++    if(provider==='tnk'){
++      const app=q.get('app_id')||'';
++      if(u.origin!=='https://api3.tnkfactory.com'||u.pathname!=='/tnk/offerwall.web.main'||[...q.keys()].sort().join(',')!=='app_id,md_user_nm'||!(/^[A-Za-z0-9_-]{1,32}$/.test(app)||/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(app))||!/^dp_[A-Za-z0-9_-]{32}$/.test(q.get('md_user_nm')||''))return null;
++    }else if(provider==='appang'){
++      const key=q.get('ak'),id=q.get('uid')||'';
++      if(u.origin!=='https://ow.appang.kr'||u.pathname!=='/oww'||[...q.keys()].sort().join(',')!=='ak,tm,ud,uid'||!/^ap_[0-9a-f]{32}$/.test(id)||q.get('ud')!==id||q.get('tm')!=='1'||!key||[...key].length!==32||/[\p{C}\s]/u.test(key))return null;
++    }else return null;
++    return u.href;
++  }catch{return null;}
++}
++export function rewardHomeStatus(provider,data) {
++  if(data?.provider!==provider)throw Error('STATUS');
++  if(provider==='tnk'){
++    if(typeof data.available!=='boolean'||data.status!==(data.available?'READY':'WAITING_FOR_CONFIGURATION')||typeof data.testBalancePoints!=='string'||!/^(0|[1-9]\d{0,39})$/.test(data.testBalancePoints))throw Error('STATUS');
++    const ready=!data.available&&data.pilotAvailable===true;
++    return {ready,points:data.testBalancePoints,note:ready?'공식 시험 광고에 참여할 수 있어요.':'기존 시험 방과 초대 기간을 확인해 주세요.'};
++  }
++  if(provider==='appang'&&data.mode==='TEST_ONLY'){
++    if(data.status==='TEST_READY'&&data.available===true){
++      const p=data.lastTestReceipt?.points??null;
++      if(p!==null&&(typeof p!=='string'||!/^(0|[1-9]\d{0,39})(?:\.\d{1,12})?$/.test(p)))throw Error('POINTS');
++      return {ready:true,points:p,note:'앱팡 시험 광고에 참여할 수 있어요.'};
++    }
++    if(data.available===false&&['WAITING_FOR_CONFIGURATION','PILOT_ROOM_REQUIRED'].includes(data.status))return {ready:false,points:null,note:data.status==='PILOT_ROOM_REQUIRED'?'기존 TNK 시험 방을 선택해 주세요.':'앱팡 매체 설정 준비 중'};
++  }
++  throw Error('STATUS');
++}
++// This page is a private test home, never a public offerwall launch.
++export function rewardHomeDesktop(win) {
++  if (win.navigator?.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(win.navigator?.userAgent || '') ||
++      (win.navigator?.platform === 'MacIntel' && win.navigator?.maxTouchPoints > 1)) return false;
++  return win.matchMedia?.('(hover: hover) and (pointer: fine)').matches === true;
++}
++
++export function renderRewardHome(win,room,{welcome=false,statusResult=null,tnkCredential=''}={}){
++  const doc=win.document,scope=rewardHomeScope(room.path,win.location.origin),root=doc.getElementById('reward-home');
++  root.replaceChildren();root.hidden=false;
++  const add=(tag,parent,copy)=>{const n=doc.createElement(tag);if(copy)n.textContent=copy;parent.append(n);return n;};
++  add('h2',root,'나의 포인트 적립');
++  add('p',root,'비공개 광고 적립 시험');
++
++  const desktop=()=>rewardHomeDesktop(win);
++  for(const provider of (welcome?['tnk']:['tnk','appang'])){
++    const name=provider==='tnk'?'TNK':'앱팡',card=add('article',root);
++    add('h3',card,name);add('small',card,provider==='tnk'?'누적 시험 포인트':'최근 시험 적립');
++    const points=add('strong',card,'미확인'),note=add('p',card);note.setAttribute('role','status');
++    const label=add('label',card),check=add('input',label);check.type='checkbox';
++    add('span',label,name+'에 적립 확인용 임의 식별자를 전달하는 데 동의합니다. 이름·연락처·건강정보는 전달하지 않습니다.');
++    const launch=add('button',card,'TNK 시험 광고 열기');launch.type='button';launch.textContent=name+' 시험 광고 열기';launch.className='primary';
++    const link=add('a',card,'공식 테스트 광고 목록 열기');link.className='action primary';link.target='_self';link.rel='noopener noreferrer';link.referrerPolicy='no-referrer';
++    const refresh=add('button',card,'적립 내용 새로 확인');refresh.type='button';
++    let ready=false,busy=false;
++    const clearLink=()=>{link.hidden=true;link.removeAttribute('href');};
++    const draw=()=>{label.hidden=!ready||desktop();check.disabled=busy;launch.disabled=busy||!ready||!check.checked||desktop()||!link.hidden;refresh.disabled=busy;};
++    async function run(op){
++      if(busy||(op==='launch'&&(!ready||!check.checked||desktop())))return;
++      clearLink();
++      let invite='';try{invite=win.sessionStorage.getItem('dp-care:'+provider+'-pilot:v1')||'';}catch{}
++      if(provider==='tnk')invite=tnkCredential || (/^[a-f0-9]{64}$/.test(invite)?invite:'enrolled');
++      if(invite!=='enrolled'&&!/^[a-f0-9]{64}$/.test(invite)){ready=false;points.textContent='미확인';note.textContent=provider==='appang'?'앱팡 매체 설정 및 별도 시험 초대 필요':'TNK 시험 초대 필요';draw();return;}
++      busy=true;draw();note.textContent='서버에서 확인 중입니다.';
++      try{
++        const req=rewardHomeRequest(scope,provider,op,invite,check.checked);
++        const response=op==='status'&&provider==='tnk'&&statusResult?statusResult:await win.fetch(req.path,req.options);
++        if(provider==='tnk') statusResult=null;
++        let data=await response.json();
++        if(op==='status'&&provider==='tnk'&&response.ok&&data.pilotAvailable===false&&invite!=='enrolled'){
++          const fallback=rewardHomeRequest(scope,provider,'status','enrolled');
++          const resumed=await win.fetch(fallback.path,fallback.options);
++          if(resumed.ok){
++            const next=await resumed.json();
++            if(rewardHomeStatus(provider,next).ready){data=next;tnkCredential='enrolled';}
++          }
++        }
++        if(!card.isConnected)return;
++        if(!response.ok)throw Error('SERVER');
++        if(op==='status'){
++          const result=rewardHomeStatus(provider,data);ready=result.ready;
++          points.textContent=result.points===null?'미확인':result.points+' P';check.checked=false;
++          note.textContent=desktop()?'휴대전화에서 이 보호자 링크를 열어 참여해 주세요.':result.ready&&provider==='tnk'?'동의 후 시험 광고를 열고 ‘Tnk Reward Test (Web)’에 참여해 주세요.':result.note;
++        }else{
++          if(data.provider!==provider||(provider==='tnk'?data.mode!=='TEST_PILOT':data.mode!=='TEST_ONLY'||data.status!=='TEST_LAUNCH'))throw Error('MODE');
++          const href=rewardHomeDestination(provider,data.url);if(!href)throw Error('DESTINATION');
++          link.href=href;link.hidden=false;note.textContent='광고 완료 후 뒤로 가기를 눌러 적립 내용을 확인해 주세요.';
++          win.location.assign(href);
++        }
++      }catch{ready=false;points.textContent='미확인';check.checked=false;clearLink();note.textContent='시험 권한 또는 연결을 확인하지 못했어요. 기존 방과 초대를 확인해 주세요.';}
++      finally{busy=false;draw();}
++    }
++    check.onchange=()=>{clearLink();draw();};launch.onclick=()=>void run('launch');refresh.onclick=()=>void run('status');
++    const onReturn=event=>{
++      if(!card.isConnected){win.removeEventListener?.('pageshow',onReturn);return;}
++      if(event.persisted)void run('status');
++    };
++    win.addEventListener?.('pageshow',onReturn);
++    clearLink();draw();void run('status');
++  }
++  if(welcome)return;
++  add('h2',root,'24시 보호자 건강관리실');
++  const chat=add('a',root,'대화하기');chat.href=scope.chatPath;chat.className='action';chat.referrerPolicy='no-referrer';
++  add('small',root,'대화방은 필요할 때만 들어가세요.');
++}
++
++export async function mountGuardianRewardWelcome(win,capture,savedSessions) {
++  const clinic = new URLSearchParams(win.location.search).get('clinic');
++  if (!tnkPilotClinics.has(clinic) || win.location.origin !== 'https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.site') return;
++  const root = win.document.getElementById('reward-home');
++  if (!root) return;
++  const invite = capture(win);
++  const requested = Boolean(invite) || new URLSearchParams(win.location.search).get('rewards') === 'tnk';
++  const message = text => { root.hidden = false; root.textContent = text; };
++  if (requested) message('TNK 시험에 참여할 보호자 정보를 확인하고 있어요.');
++  try {
++    const rooms = await tnkPilotRooms(win,clinic,savedSessions);
++    const available = [];
++    for (const room of rooms) {
++      const scope = rewardHomeScope(room.path,win.location.origin);
++      for (const credential of (invite ? ['enrolled',invite] : ['enrolled'])) {
++        const req = rewardHomeRequest(scope,'tnk','status',credential);
++        const response = await win.fetch(req.path,req.options);
++        if (!response.ok) continue;
++        const state = rewardHomeStatus('tnk',await response.clone().json());
++        if (state.ready) {available.push({room,response,credential});break;}
++      }
++    }
++    if (available.length === 1) {
++      const {room,response,credential} = available[0];
++      renderRewardHome(win,room,{welcome:true,statusResult:response,tnkCredential:credential});
++    } else if (available.length > 1) {
++      message('시험에 참여할 보호자를 선택해 주세요.');
++      for (const {room,response,credential} of available) {
++        const button=win.document.createElement('button');
++        button.type='button';button.textContent=room.label;
++        button.onclick=()=>renderRewardHome(win,room,{welcome:true,statusResult:response,tnkCredential:credential});
++        root.append(button);
++      }
++    } else if (requested) {
++      message(rooms.length ? '이 방에서 TNK 시험을 열 수 없어요. 초대 기간과 처음 동의한 보호자 방을 확인해 주세요.' : '이 기기에 연결된 보호자가 없어요. 기존 보호자 링크를 쓰던 브라우저에서 열거나 아래에서 내 대화를 연결해 주세요.');
++    }
++  } catch {
++    if (requested) message('TNK 시험 정보를 불러오지 못했어요. 잠시 후 새로고침해 주세요.');
++  }
++}
+diff --git a/tnk-pilot-session.mjs b/tnk-pilot-session.mjs
+index 7ae4c31..d54a9d7 100644
+--- a/tnk-pilot-session.mjs
++++ b/tnk-pilot-session.mjs
+@@ -18,5 +18,5 @@ function captureProviderPilotInvite(win,path,key) {
+   const token = /^#invite=([a-f0-9]{64})$/.exec(hash)?.[1];
+   try {
+-    win.history.replaceState(null, '', pathname);
++    win.history.replaceState(win.history.state ?? null, '', pathname+(win.location.search || ''));
+     if (!token) { win.sessionStorage.removeItem(key); return ''; }
+     win.sessionStorage.setItem(key, token);
+@@ -27,5 +27,9 @@ function captureProviderPilotInvite(win,path,key) {
+ export function readTnkPilotInvite(win) { return readProviderPilotInvite(win,tnkPilotKey); }
+ export function readAppangPilotInvite(win) { return readProviderPilotInvite(win,appangPilotKey); }
+-export function captureTnkPilotInvite(win) { return captureProviderPilotInvite(win,'/care/tnk-test/',tnkPilotKey); }
++export function captureTnkPilotInvite(win) { const path=win.location.pathname==='/care/reward-test/'?'/care/reward-test/':'/care/tnk-test/';return captureProviderPilotInvite(win,path,tnkPilotKey); }
++export function captureWelcomeTnkInvite(win) {
++  if (win.location.pathname !== '/care/welcome/' || !['310000001019980001','386000001020110005'].includes(new URLSearchParams(win.location.search).get('clinic'))) return '';
++  return win.location.hash?.startsWith('#invite=') ? captureProviderPilotInvite(win,'/care/welcome/',tnkPilotKey) : readTnkPilotInvite(win);
++}
+ export function captureAppangPilotInvite(win) { return captureProviderPilotInvite(win,'/care/appang-test/',appangPilotKey); }
+ 
+diff --git a/tnk-rewards.mjs b/tnk-rewards.mjs
+index 352d911..8d76f58 100644
+--- a/tnk-rewards.mjs
++++ b/tnk-rewards.mjs
+@@ -58,11 +58,14 @@ function equalFixed(a, b) {
+ }
+ 
+-function pilotInvitation(request, env, now) {
+-  const supplied = request.headers.get(PILOT_HEADER);
++function pilotWindowOpen(env, now) {
+   const expected = env.DP_TNK_PILOT_TOKEN;
+   const until = Number(env.DP_TNK_PILOT_UNTIL);
+   return env.DP_TNK_MODE !== 'live' && env.DP_TNK_APPROVED !== 'on' && callbackConfigured(env)
+-    && /^[0-9a-f]{64}$/.test(supplied || '') && /^[0-9a-f]{64}$/.test(expected || '') && equalFixed(supplied, expected)
+-    && Number.isSafeInteger(until) && until > now && until - now <= 86400000;
++    && /^[0-9a-f]{64}$/.test(expected || '') && Number.isSafeInteger(until) && until > now && until - now <= 86400000;
++}
++
++function pilotInvitation(request, env, now) {
++  const supplied = request.headers.get(PILOT_HEADER);
++  return pilotWindowOpen(env, now) && /^[0-9a-f]{64}$/.test(supplied || '') && equalFixed(supplied, env.DP_TNK_PILOT_TOKEN);
+ }
+ 
+@@ -159,20 +162,22 @@ export async function handleGuardianTnkRewards({request, db, env = {}, scope}) {
+   const ready = tnkReadiness(env);
+   const hasPilotHeader = request.headers.has(PILOT_HEADER);
+-  const invited = hasPilotHeader && pilotInvitation(request, env, Date.now());
++  const now = Date.now();
++  const invited = hasPilotHeader && pilotInvitation(request, env, now);
++  const resume = request.headers.get(PILOT_HEADER) === 'enrolled' && pilotWindowOpen(env, now);
+   // Turning off new ads must never hide earned points. Only launch is gated;
+   // authenticated status continues reading the durable ledger while disabled.
+-  if (launchRoute && hasPilotHeader && !invited) return failure(403, 'PILOT_INVITATION_UNAVAILABLE');
+-  if (!ready.available && !invited && launchRoute) return json(503, {...ready, ok: false});
++  if (launchRoute && hasPilotHeader && !invited && !resume) return failure(403, 'PILOT_INVITATION_UNAVAILABLE');
++  if (!ready.available && !invited && !resume && launchRoute) return json(503, {...ready, ok: false});
+   try {
+     if (typeof db?.prepare !== 'function' || typeof db?.batch !== 'function') return failure(503, 'STORAGE_UNAVAILABLE');
+     const room = await db.prepare('SELECT id FROM dp_guardian_guest_rooms WHERE id=? AND clinic=? AND hospital_id=?').bind(scope.roomId, scope.clinic, scope.hospitalId).first();
+     if (!room) return failure(403, 'GUARDIAN_REQUIRED');
++    // Resuming requires both the ordinary authenticated guardian room and the original enrolled slot.
++    // It never enters claimPilot, even if the test slot is empty.
++    const pilotRoom = invited || resume ? await db.prepare('SELECT placement,room_id,clinic,hospital_id,token FROM dp_tnk_pilot_room WHERE slot=1').first() : null;
++    const enrolled = pilotRoomMatches(pilotRoom, scope, placementKey(env.DP_TNK_APP_ID));
+     if (statusRoute) {
+       const [balancePoints, testBalancePoints] = await Promise.all([balanceFor(db, scope.roomId), balanceFor(db, scope.roomId, true)]);
+-      let pilotAvailable = false;
+-      if (invited) {
+-        const row = await db.prepare('SELECT placement,room_id,clinic,hospital_id FROM dp_tnk_pilot_room WHERE slot=1').first();
+-        pilotAvailable = !row || pilotRoomMatches(row, scope, placementKey(env.DP_TNK_APP_ID));
+-      }
++      const pilotAvailable = Boolean(enrolled || (invited && !pilotRoom));
+       return json(200, {...ready, balancePoints, balanceStatus:'AVAILABLE', pilotAvailable, testBalancePoints});
+     }
+@@ -182,4 +187,8 @@ export async function handleGuardianTnkRewards({request, db, env = {}, scope}) {
+     catch (error) { return failure(error?.status === 413 ? 413 : 400, 'INVALID_REQUEST'); }
+     if (!body || Array.isArray(body) || body.consent !== true || Object.keys(body).some(key => key !== 'consent')) return failure(400, 'CONSENT_REQUIRED');
++    if (resume) {
++      if (!enrolled || !tokenPattern.test(pilotRoom.token) || !pilotWindowOpen(env, Date.now())) return failure(403, 'PILOT_INVITATION_UNAVAILABLE');
++      return offerwallResponse(env.DP_TNK_APP_ID, pilotRoom.token, {provider:'tnk', mode:'TEST_PILOT', status:'TEST_PILOT', cashWithdrawalEnabled:false});
++    }
+     if (invited) return await claimPilot(db, scope, request, env);
+     const token = participantToken(), placement = placementKey(env.DP_TNK_APP_ID);

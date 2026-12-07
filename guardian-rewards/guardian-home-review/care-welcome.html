@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="robots" content="noindex,nofollow"><title>24시 보호자 건강관리실</title><link rel="stylesheet" href="/review.css"><link rel="stylesheet" href="/ready.css"><link rel="stylesheet" href="/direct-care.css"><link rel="stylesheet" href="/care-welcome.css?v=20261128-welcome-header-right"><script type="module" src="/guardian-welcome-rewards.mjs"></script><script type="module" src="/guardian-welcome.mjs"></script></head>
+<body data-direct-care data-welcome data-mobile-expanded="true">
+<main class="wrap">
+ <div class="direct-layout">
+  <section class="hero direct-hero" aria-labelledby="welcome-title">
+   <div class="welcome-topline"><small id="welcome-clinic">동물병원</small><div class="welcome-top-actions"><a id="welcome-home" href="https://doctorpet-hospital-directory.suppoess77.chatgpt.site/">병원 홈페이지</a><button id="welcome-fullview" type="button" hidden>전체 화면 보기</button></div></div><p id="welcome-fullview-hint" role="status" hidden></p>
+   <section id="reward-home" aria-label="TNK 시험 포인트 적립" aria-live="polite" hidden></section>
+   <div class="welcome-hero-copy"><h1 id="welcome-title">24시 보호자 건강관리실</h1></div>
+   <figure class="welcome-banner">
+    <img src="/guardian-welcome.webp" alt="함께 쉬는 강아지와 고양이" width="1200" height="800" fetchpriority="high">
+    <figcaption>말 못 하는 우리 아이,<br>작은 변화도 놓치지 않도록.</figcaption>
+   </figure>
+   <div class="welcome-intro"><p>평소와 다른 모습을 글·사진·영상·음성으로 남겨 주세요. 병원이 확인한 뒤 채팅으로 답해요.</p><p class="welcome-hours">실시간 상담은 아니에요. 급하면 병원에 전화해 주세요.</p></div>
+  </section>
+  <section class="direct-panel">
+   <p id="welcome-status" role="status" aria-live="polite"></p>
+   <button id="welcome-retry" type="button" class="secondary" hidden>다시 불러오기</button>
+   <form id="welcome-form" hidden novalidate>
+    <h2>보호자와 아이 정보</h2><p class="direct-hint">한 번만 등록하면 바로 채팅할 수 있어요.</p>
+    <div class="welcome-grid">
+      <label>보호자 이름<input id="welcome-name" required maxlength="50" autocomplete="off" placeholder="예: 김보호"></label>
+      <label>휴대전화 번호<input id="welcome-phone" required type="tel" inputmode="numeric" maxlength="18" autocomplete="off" placeholder="01012345678"></label>
+      <label>아이 이름<input id="welcome-pet" required maxlength="40" autocomplete="off" placeholder="예: 콩이"></label>
+      <label>아이 종류<select id="welcome-species" required><option value="">종류 선택</option><option value="dog">강아지</option><option value="cat">고양이</option></select></label>
+    </div>
+    <details class="welcome-privacy"><summary>개인정보 안내 자세히 보기</summary><p id="welcome-collection-notice"></p></details><label class="welcome-consent-row"><input id="welcome-consent" type="checkbox" required> 개인정보 처리 안내를 읽고 동의합니다.</label>
+    <div class="direct-actions welcome-submit-row"><button id="welcome-submit" type="submit">등록하고 채팅 시작</button></div>
+   </form>
+   <div id="welcome-profile" hidden><h2><span id="welcome-pet-label"></span>의 대화</h2><p class="direct-hint">지금 이어서 대화하거나 아래에서 지난 대화를 확인하세요.</p><div class="direct-actions"><button id="welcome-open" type="button">내 대화 이어가기</button></div></div>
+   <section id="welcome-conversation" class="welcome-example" aria-labelledby="welcome-example-title" hidden>
+    <div class="welcome-example-window">
+     <div class="welcome-example-header">
+      <div><h2 id="welcome-example-title">병원과 1:1 채팅</h2><p>우리 아이 이야기는 여기에 남겨 주세요.</p></div>
+      <button id="welcome-example-enter" type="button">채팅 전체 보기</button>
+     </div>
+     <div id="welcome-chat-frame" hidden></div>
+    </div>
+   </section>
+  </section>
+ </div>
+ <nav class="welcome-help" aria-label="이용 방법"><ol><li><span aria-hidden="true">1</span>한 번 등록</li><li><span aria-hidden="true">2</span>아이 상태 남기기</li><li><span aria-hidden="true">3</span>병원 답변 확인</li></ol></nav>
+</main></body></html>
