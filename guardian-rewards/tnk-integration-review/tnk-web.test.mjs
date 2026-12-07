@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {LIVE_TNK_ENABLED,createParticipantToken,buildTnkWebUrl,inspectTnkWebPostback} from './tnk-web.mjs';
+let checks=0;
+const eq=(a,b)=>{assert.equal(a,b);checks++;};
+const rejects=(f)=>{assert.throws(f);checks++;};
+const token='dp_'+'A'.repeat(32),key='synthetic-key-for-tests',seq='demo-001';
+const checksum=createHash('md5').update(key+token+seq).digest('hex');
+const fields={md_user_nm:token,seq_id:seq,md_chk:checksum,pay_amt:'70',pay_pnt:'35',app_id:'1'};
+const inspect=(x=fields,k=key)=>inspectTnkWebPostback({body:new URLSearchParams(x).toString(),appKey:k});
+eq(LIVE_TNK_ENABLED,false);
+assert.match(createParticipantToken(),/^dp_[A-Za-z0-9_-]{32}$/);checks++;
+const url=new URL(buildTnkWebUrl({appId:'synthetic-app',participantToken:token}));
+eq(url.origin,'https://api3.tnkfactory.com');eq(url.pathname,'/tnk/offerwall.web.main');eq(url.searchParams.get('md_user_nm'),token);eq(url.searchParams.get('app_id'),'synthetic-app');eq(url.searchParams.has('app_key'),false);eq(url.searchParams.has('adid'),false);
+rejects(()=>buildTnkWebUrl({appId:'https://bad',participantToken:token}));rejects(()=>buildTnkWebUrl({appId:'synthetic-app',participantToken:'person@example.com'}));
+const result=inspect();eq(result.publisherAmountWon,70n);eq(result.advertisedPoints,35n);eq(result.decision,'REVIEW_ONLY');eq(result.liveEnabled,false);
+rejects(()=>inspect(fields,''));rejects(()=>inspect({...fields,md_chk:'0'.repeat(32)}));rejects(()=>inspect({...fields,seq_id:'changed'}));rejects(()=>inspect({...fields,md_user_nm:'dp_'+'B'.repeat(32)}));rejects(()=>inspect({...fields,pay_amt:'70.5'}));rejects(()=>inspect({...fields,pay_pnt:'-1'}));rejects(()=>inspect({...fields,pay_amt:'9223372036854775808'}));rejects(()=>inspect({...fields,app_id:'0'}));
+rejects(()=>inspectTnkWebPostback({appKey:key,body:new URLSearchParams(fields).toString()+'&pay_amt=99'}));
+// Monetary alteration is not covered by vendor MD5: still NEVER grants points.
+const changed=inspect({...fields,pay_amt:'999',pay_pnt:'999'});eq(changed.decision,'REVIEW_ONLY');eq(changed.liveEnabled,false);
+console.log('TNK reference tests:',checks,'PASS');
