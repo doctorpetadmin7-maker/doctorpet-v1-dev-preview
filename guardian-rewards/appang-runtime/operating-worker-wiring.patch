@@ -1,0 +1,285 @@
+diff --git a/build.mjs b/build.mjs
+index 99a5926..4933fb5 100644
+--- a/build.mjs
++++ b/build.mjs
+@@ -73,5 +73,8 @@ const tnkQrScript = 'const tnkVendorModules={'+qrModules.join(',')+'}, tnkVendor
+ const tnkPilotAssets = {page:await read('tnk-pilot-entry.html'),notice:await read('vendor/guardian-qr/LICENSE'),
+   client:[tnkPilotSession,nativeQrClient,tnkQrScript,moduleBody(await read('tnk-pilot-entry.mjs')),
+-    "mountTnkPilotEntry(window,captureTnkPilotInvite,verifiedQrSessions,tnkVendorLoad('./index'));"].join('\n')};
++    "mountTnkPilotEntry(window,window.location.pathname==='/care/appang-test/'?captureAppangPilotInvite:captureTnkPilotInvite,verifiedQrSessions,tnkVendorLoad('./index'));"].join('\n')};
++const appangPilotPage=tnkPilotAssets.page.replaceAll('TNK 테스트 광고 참여','앱팡 테스트 광고 참여')
++  .replace('/care/tnk-test/entry.mjs','/care/appang-test/entry.mjs')
++  .replace('동의 후 TNK의 ‘Tnk Reward Test (Web)’에 참여하고 같은 방에서 테스트 포인트를 확인할 수 있어요.','기존 테스트 방에서 앱팡 참여에 별도로 동의한 뒤 테스트 광고와 최근 테스트 적립을 확인할 수 있어요.');
+ const guardianWelcomeAssets={
+  eziQrHtml:await read('care-welcome-ezi-qr.html'),
+@@ -181,5 +184,6 @@ const reviewRecordingClient=(source,setup,sendAction,enabled='d.voiceReviewEnabl
+  .replace("const hiddenCaption=", "const hiddenCaption=!m.reviewedVoiceText&&")
+  .replace("m.role,hiddenCaption);","m.role,a.id===m.reviewedVoiceMediaId?m.reviewedVoiceText:hiddenCaption);");
+-const guardianChatClient=careClientPrefix+guardianRewardsScript+'\n'+nowonRecordingReview+'\n'+firstPetClient+'\n'+nativeQrClient+'\n'+guardianPcCodeClient+'\n'+guardianMenuScript+'\n'+guardianNewsScript+'\n'+floatingPointer+'\n'+guardianDesktopTools+'\n'+reviewRecordingClient(directCopyScript(script),
++const guardianAppangScript=moduleBody(await read('guardian-appang-ui.mjs'));
++const guardianChatClient=careClientPrefix+guardianAppangScript+'\n'+guardianRewardsScript+'\n'+nowonRecordingReview+'\n'+firstPetClient+'\n'+nativeQrClient+'\n'+guardianPcCodeClient+'\n'+guardianMenuScript+'\n'+guardianNewsScript+'\n'+floatingPointer+'\n'+guardianDesktopTools+'\n'+reviewRecordingClient(directCopyScript(script),
+  "fetch(carePath('/api/voice-preview'),{method:'POST',body:file,signal,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{authorization:'Bearer '+token,'content-type':file.type}})",'form.requestSubmit()')
+  .replace("root:document.documentElement,field,form,petDialog:", "root:document.documentElement,field,form,preserveInline:document.body.dataset.careChatStandard==='on',petDialog:")
+@@ -258,4 +262,5 @@ import { buildCareRouter } from './direct-care/router.mjs';
+ import { handleAdminCareQuality } from './direct-care/admin-care-quality.mjs';
+ import { guestAuthorityFromBindings } from './direct-care/guest-authority-config.mjs';
++import { handleAppangCallback } from './direct-care/appang-callback.mjs';
+ import { handleTnkCallback, tnkReadiness } from './direct-care/tnk-rewards.mjs';
+ ${logic.replace("from './stored-voice-intake.mjs'","from './direct-care/stored-voice-intake.mjs'").replace("from './owner-portal-origins.mjs'","from './direct-care/owner-portal-origins.mjs'")}\n${petMirror}\n${voiceBetaServer}\n${voiceAccess}\nconst VOICE_BETA_ASSETS={html:${JSON.stringify(voiceBetaHtml)},client:${JSON.stringify(voiceBetaClient)},transcript:${JSON.stringify(voiceBetaTranscript)}};\nconst GROUP_CONFIG=${config.trim()};\nconst TRANSCRIPT=${JSON.stringify(transcript)},DICTATION=${JSON.stringify(dictation)},OPENAI_DICTATION=${JSON.stringify(openaiDictation)};
+@@ -283,4 +288,5 @@ const GUARDIAN_ASSETS=${JSON.stringify(guardianWelcomeAssets)};
+ const GUARDIAN_CHAT_CLIENT=${JSON.stringify(guardianChatClient)};
+ const TNK_PILOT_ASSETS=${JSON.stringify(tnkPilotAssets)};
++const APPANG_PILOT_PAGE=${JSON.stringify(appangPilotPage)};
+ const OWNER_CHAT_CLIENT=${JSON.stringify(ownerChatClient)};
+ const CHAT_COPY_STYLE=${JSON.stringify(directCopyCss+'<style>#registered-pets-in-chat{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin:8px 12px 12px;padding:7px 9px;border:1px solid #bad2c8;border-radius:9px;background:#f6fbf8;color:#234840;font-size:12px}#registered-pets-in-chat details{min-width:0}#registered-pets-in-chat summary{cursor:pointer;font-weight:750}#registered-pets-in-chat article{width:100%;padding:6px 0;overflow-wrap:anywhere}#registered-pets-in-chat article span{color:#4d6c62;margin-inline-end:7px}#registered-pets-in-chat article p{margin:2px 0 0}.dp-pet-pin-tools{flex:none}.dp-pet-pin-tools button{min-height:26px;padding:2px 6px;border:1px solid #b4cec3;border-radius:6px;background:white;color:#234840;font:inherit}#messages .dp-pet-registration-event{align-self:flex-start;max-width:min(88%,460px);margin-block:10px;background:#fff;border-inline-start:4px solid #45816f;color:#203d37;border-radius:4px 12px 12px 12px;padding:8px 12px;font-size:13px;overflow-wrap:anywhere;scroll-margin:24px}#messages .dp-pet-registration-event:focus-visible{outline:2px solid #3d7465}#messages .dp-pet-registration-event p{margin:4px 0 0}#messages .dp-pet-registration-event time{display:block;margin-top:4px;color:#4d6c62;font-size:11px}</style>')};
+@@ -293,11 +299,14 @@ export default {async fetch(request,env,ctx){
+  const voiceWait=ctx?.waitUntil?.bind(ctx);
+  const path=new URL(request.url).pathname;
++ if(path.startsWith('/api/rewards/appang/callback-test/'))return handleAppangCallback(request,env);
+  if(path.startsWith('/api/rewards/tnk/callback/')||path.startsWith('/api/rewards/tnk/callback-test/'))return handleTnkCallback(request,env);
+- if(path.startsWith('/care/tnk-test/')){
++ if(path.startsWith('/care/appang-test/')||path.startsWith('/care/tnk-test/')){
+   const assets={'/care/tnk-test/':['page','text/html'],'/care/tnk-test/entry.mjs':['client','text/javascript'],'/care/tnk-test/qr-license.txt':['notice','text/plain']};
+-  if(!Object.hasOwn(assets,path)||new URL(request.url).search)return new Response(null,{status:404,headers:security});
++  const appangEntry=path.startsWith('/care/appang-test/');
++  const assetPath=appangEntry?path.replace('/care/appang-test/','/care/tnk-test/'):path;
++  if(!Object.hasOwn(assets,assetPath)||new URL(request.url).search)return new Response(null,{status:404,headers:security});
+   if(request.method!=='GET')return new Response(null,{status:405,headers:{...security,allow:'GET'}});
+-  const [key,type]=assets[path];
+-  return new Response(TNK_PILOT_ASSETS[key],{headers:{...security,'content-type':type+'; charset=utf-8'}});
++  const [key,type]=assets[assetPath];
++  return new Response(appangEntry&&key==='page'?APPANG_PILOT_PAGE:TNK_PILOT_ASSETS[key],{headers:{...security,'content-type':type+'; charset=utf-8'}});
+  }
+  if(path==='/api/rewards/tnk/status'){
+@@ -450,4 +459,4 @@ await writeFile('dist/server/index.js',worker);
+ 
+ await mkdir('dist/server/direct-care',{recursive:true});
+-for(const f of ['tnk-rewards.mjs','admin-care-quality.mjs','owner-portal-origins.mjs','clinic-location-link.mjs','guardian-clinic-assets.mjs','care-bookings.mjs','care-news.mjs','stored-voice-intake.mjs','openai-transcription.mjs','voice-intake-fields.mjs','voice-summary-compact.mjs','typed-intake-fields.mjs','inquiry-clinical-facts.mjs','inquiry-topic-fallback.mjs','inquiry-summary.mjs','router.mjs','guest-room-service.mjs','guardian-device-pair.mjs','guardian-manual-pair.mjs','guardian-admission.mjs','ezi-supabase-authority.mjs','owner-gate.mjs','guest-authority-config.mjs','pet-mirror.mjs'])await copyFile(f,'dist/server/direct-care/'+f);
++for(const f of ['appang-web.mjs','appang-rewards.mjs','appang-callback.mjs','tnk-rewards.mjs','admin-care-quality.mjs','owner-portal-origins.mjs','clinic-location-link.mjs','guardian-clinic-assets.mjs','care-bookings.mjs','care-news.mjs','stored-voice-intake.mjs','openai-transcription.mjs','voice-intake-fields.mjs','voice-summary-compact.mjs','typed-intake-fields.mjs','inquiry-clinical-facts.mjs','inquiry-topic-fallback.mjs','inquiry-summary.mjs','router.mjs','guest-room-service.mjs','guardian-device-pair.mjs','guardian-manual-pair.mjs','guardian-admission.mjs','ezi-supabase-authority.mjs','owner-gate.mjs','guest-authority-config.mjs','pet-mirror.mjs'])await copyFile(f,'dist/server/direct-care/'+f);
+ await writeFile('dist/server/direct-care/logic.mjs',"import {handlePetMirror,readLegacyInquiryPet} from './pet-mirror.mjs';\n"+logic);
+diff --git a/client.js b/client.js
+index 07cbd25..a8a3db3 100644
+--- a/client.js
++++ b/client.js
+@@ -283,6 +283,6 @@ function setVoiceIntakeAccess(room){
+  pick.setAttribute('aria-label',guardianVoiceIntake?'사진·동영상·녹음 파일 선택':'사진·동영상 선택');
+ }
+-let guardianTnkUi=null;
+-function clearGuardianTnkRewards(){guardianTnkUi?.reset();}
++let guardianTnkUi=null,guardianAppangUi=null;
++function clearGuardianTnkRewards(){guardianTnkUi?.reset();guardianAppangUi?.reset();}
+ function syncCareExtras(room,requestFor){
+  if(typeof syncEziGuardianMenu==='function')syncEziGuardianMenu(room);
+@@ -290,5 +290,8 @@ function syncCareExtras(room,requestFor){
+  if(typeof syncGuardianCareNews==='function')syncGuardianCareNews(room,requestFor);
+  if(typeof installGuardianTnkRewards==='function'){
+-  if(room?.role==='guardian'&&['ezi','direct'].includes(room.clinic))guardianTnkUi=installGuardianTnkRewards({doc:document,requestFor});
++  if(room?.role==='guardian'&&['ezi','direct'].includes(room.clinic)){
++   guardianTnkUi=installGuardianTnkRewards({doc:document,requestFor});
++   if(typeof installGuardianAppangPilot==='function')guardianAppangUi=installGuardianAppangPilot({doc:document,requestFor,readInvite:readAppangPilotInvite});
++  }
+   else clearGuardianTnkRewards();
+  }
+diff --git a/drizzle/meta/_journal.json b/drizzle/meta/_journal.json
+index 7171c95..99cee6a 100644
+--- a/drizzle/meta/_journal.json
++++ b/drizzle/meta/_journal.json
+@@ -191,5 +191,6 @@
+     {"idx":30,"version":"6","when":1796626800000,"tag":"0031_tnk_rewards","breakpoints":true},
+     {"idx":31,"version":"6","when":1796626800001,"tag":"0032_tnk_dashboard_test_receipts","breakpoints":true},
+-    {"idx":32,"version":"6","when":1796626800002,"tag":"0033_tnk_guardian_pilot","breakpoints":true}
++    {"idx":32,"version":"6","when":1796626800002,"tag":"0033_tnk_guardian_pilot","breakpoints":true},
++    {"idx":33,"version":"6","when":1796626800003,"tag":"0034_appang_guardian_pilot","breakpoints":true}
+   ]
+ }
+diff --git a/guardian-welcome.mjs b/guardian-welcome.mjs
+index 7da5562..bb93693 100644
+--- a/guardian-welcome.mjs
++++ b/guardian-welcome.mjs
+@@ -1,5 +1,5 @@
+ const query=new URLSearchParams(location.search);
+ const clinic=query.get('clinic'),key='dp-care:guest:v1:'+clinic,hex=/^[a-f0-9]{64}$/;
+-const requestedAction=['booking','news','tnk-pilot'].includes(query.get('action'))?query.get('action'):'';
++const requestedAction=['booking','news','tnk-pilot','appang-pilot'].includes(query.get('action'))?query.get('action'):'';
+ let noticeVersion=0;
+ let welcomeDesktopChat=null;
+diff --git a/guest-room-service.mjs b/guest-room-service.mjs
+index 45c7b0b..a5c0da4 100644
+--- a/guest-room-service.mjs
++++ b/guest-room-service.mjs
+@@ -1,2 +1,3 @@
++import {handleGuardianAppangPilot} from './appang-rewards.mjs';
+ import {transcribeAuthorizedAudio} from './openai-transcription.mjs';
+ import {createDevicePair,pairedSessionLife} from './guardian-device-pair.mjs';
+@@ -249,4 +250,7 @@ export function createGuestRoomService({db,enabled=false,readApproval,checkRate,
+    if(!row)return json(404,{error:'CARE_NOT_FOUND'});
+    const target=new URL(req.url);
++   if(target.pathname.startsWith('/api/rewards/appang/')){
++    return handleGuardianAppangPilot({request:req,db,env:bindings,scope:{role:side,clinic,hospitalId,roomId:row.id},smallJson});
++   }
+    if(target.pathname.startsWith('/api/rewards/')){
+     return handleGuardianTnkRewards({request:req,db,env:bindings,scope:{role:side,clinic,hospitalId,roomId:row.id}});
+diff --git a/router.mjs b/router.mjs
+index 3023e32..0be4657 100644
+--- a/router.mjs
++++ b/router.mjs
+@@ -45,5 +45,5 @@ export function buildCareRouter({db,bindings,ownerAccess,readApproval,checkRate,
+   if(!path.pathname.startsWith(prefix+'/'))return null;
+   const suffix=path.pathname.slice(prefix.length);
+-  if(!/^\/(?:messages|chat-text|voice-preview|pet-cards|bookings|news|rewards\/(?:status|launch)|media(?:\/[0-9a-f-]{36})?)$/.test(suffix))return new Response(null,{status:404});
++  if(!/^\/(?:messages|chat-text|voice-preview|pet-cards|bookings|news|rewards\/(?:appang\/)?(?:status|launch)|media(?:\/[0-9a-f-]{36})?)$/.test(suffix))return new Response(null,{status:404});
+   const clinic=path.searchParams.get('clinic'),room=path.searchParams.get('room'),side=path.searchParams.get('side');
+   const remaining=new URLSearchParams(path.search);
+diff --git a/tests/tnk-router-integration.test.mjs b/tests/tnk-router-integration.test.mjs
+index c475f8b..83d7ad4 100644
+--- a/tests/tnk-router-integration.test.mjs
++++ b/tests/tnk-router-integration.test.mjs
+@@ -20,4 +20,5 @@ function fixture(t, bindings = {}) {
+   sqlite.exec(readFileSync(new URL('../drizzle/0031_tnk_rewards.sql',import.meta.url),'utf8'));
+   sqlite.exec(readFileSync(new URL('../drizzle/0033_tnk_guardian_pilot.sql',import.meta.url),'utf8'));
++  sqlite.exec(readFileSync(new URL('../drizzle/0034_appang_guardian_pilot.sql',import.meta.url),'utf8'));
+   const insert = sqlite.prepare('INSERT INTO dp_guardian_guest_rooms VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+   for (const [id,site,owner,secret] of [[room,clinic,hospital,token],[foreignRoom,foreignClinic,foreignHospital,foreignToken]]) {
+@@ -45,11 +46,12 @@ function fixture(t, bindings = {}) {
+     const headers = {};
+     if (options.pilot) headers['X-DrPet-TNK-Pilot'] = options.pilot;
++    if (options.appang) headers['X-DrPet-Appang-Pilot'] = options.appang;
+     if (options.token !== null) headers.authorization = 'Bearer '+(options.token??token);
+     if (options.origin !== null) headers.origin = options.origin??origin;
+-    const method = options.method??(endpoint==='launch'?'POST':'GET');
++    const method = options.method??(endpoint.endsWith('launch')?'POST':'GET');
+     const hasBody = method==='POST';
+     if (hasBody) headers['content-type']='application/json';
+     return route(new Request((options.urlOrigin??origin)+'/api/direct-care/chat/rewards/'+endpoint+'?'+params,{
+-      method,headers,body:hasBody?JSON.stringify({consent:true}):undefined,
++      method,headers,body:hasBody?JSON.stringify(options.body ?? {consent:true}):undefined,
+     }));
+   }
+@@ -128,2 +130,48 @@ test('private header survives mounted guardian GET and POST, and only consented
+   assert.equal(launch.status,200); assert.equal((await launch.json()).mode,'TEST_PILOT'); assert.equal(count(),1);
+ });
++
++test('Appang admits only its own active invitation and the exact existing pilot room with independent consent',async t=>{
++  const invite='7'.repeat(64), tnk='8'.repeat(64);
++  const f=fixture(t,{DP_TNK_PILOT_TOKEN:tnk,DP_TNK_PILOT_UNTIL:'1',DP_TNK_MODE:'live',DP_TNK_APPROVED:'on',
++    DP_APPANG_APP_KEY:'a'.repeat(32),DP_APPANG_CALLBACK_SECRET:'b'.repeat(64),
++    DP_APPANG_PILOT_TOKEN:invite,DP_APPANG_PILOT_UNTIL:String(Date.now()+600_000)});
++  const count=()=>f.sqlite.prepare('SELECT count(*) n FROM dp_appang_pilot_room').get().n;
++  const appang={appang:invite}, foreign={...appang,token:foreignToken,clinic:foreignClinic,room:foreignRoom};
++  const status=async opts=>(await f.call('appang/status',opts)).json();
++  assert.equal((await f.call('appang/status',{pilot:invite})).status,403);
++  assert.equal((await f.call('appang/status',{appang:tnk})).status,403);
++  assert.equal((await status(appang)).status,'PILOT_ROOM_REQUIRED');
++  f.sqlite.prepare('INSERT INTO dp_tnk_pilot_room VALUES (1,?,?,?,?,?,?)').run('existing',room,clinic,hospital,'dp_'+'a'.repeat(32),Date.now());
++  const ready=await status(appang);
++  assert.equal(ready.status,'TEST_READY');assert.equal(ready.lastTestReceipt,null);
++  assert.equal((await status(foreign)).available,false);assert.equal(count(),0);
++  assert.equal((await f.call('appang/launch',appang)).status,400);
++  const consent={provider:'appang',consent:true};
++  assert.equal((await f.call('appang/launch',{...appang,side:'owner',body:consent})).status,403);
++  assert.equal((await f.call('appang/launch',{...appang,origin:null,body:consent})).status,403);
++  assert.equal((await f.call('appang/launch',{...appang,origin:'https://elsewhere.invalid',body:consent})).status,403);
++  assert.equal((await f.call('appang/launch',{...foreign,body:consent})).status,403);
++  assert.equal((await f.call('appang/launch',{...appang,extra:[['clinic',foreignClinic]],body:consent})).status,400);
++  assert.equal(count(),0);
++  const requestLaunch=async()=>{const r=await f.call('appang/launch',{...appang,body:consent});assert.equal(r.status,200);return (await r.json()).url;};
++  const [a,b]=await Promise.all([requestLaunch(),requestLaunch()]);assert.equal(a,b);assert.equal(count(),1);
++  const url=new URL(a);assert.equal(url.origin+url.pathname,'https://ow.appang.kr/oww');assert.equal(url.searchParams.get('tm'),'1');
++  assert.equal(url.searchParams.get('uid'),url.searchParams.get('ud'));assert.match(url.searchParams.get('ud'),/^ap_[0-9a-f]{32}$/);
++  f.sqlite.prepare('INSERT INTO dp_appang_pilot_receipts VALUES (?,?,?,?,?,?)').run('one',room,'campaign','271','23',4);
++  f.sqlite.prepare('INSERT INTO dp_appang_pilot_points (room_id,seq_id,ad_id,publisher_won,points,received_at_ms) VALUES (?,?,?,?,?,?)')
++    .run(room,'one','campaign','271','23',4);
++  assert.deepEqual((await status(appang)).lastTestReceipt,{points:'23',receivedAtMs:4});
++  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM dp_tnk_pilot_points').get().n,0);
++});
++
++test('Appang cannot reuse an expired or missing independent invitation and reports missing placement',async t=>{
++  const value='1'.repeat(64);
++  const binding={DP_APPANG_PILOT_TOKEN:value,DP_APPANG_PILOT_UNTIL:String(Date.now()+120_000)};
++  for(const complete of [{},{...binding,DP_APPANG_PILOT_UNTIL:'1'}]){
++    const f=fixture(t,complete);
++    assert.equal((await f.call('appang/status',{appang:value})).status,403);
++  }
++  const f=fixture(t,binding);
++  assert.equal((await (await f.call('appang/status',{appang:value})).json()).status,'WAITING_FOR_CONFIGURATION');
++  assert.equal((await f.call('appang/launch',{appang:value,body:{provider:'appang',consent:true}})).status,503);
++});
+diff --git a/tnk-pilot-entry.mjs b/tnk-pilot-entry.mjs
+index dce2db1..46fcd0e 100644
+--- a/tnk-pilot-entry.mjs
++++ b/tnk-pilot-entry.mjs
+@@ -4,4 +4,8 @@ const tnkPilotClinics = new Map([
+ ]);
+ 
++function guardianPilotAction(win) {
++  return win.location?.pathname === '/care/appang-test/' ? 'appang-pilot' : 'tnk-pilot';
++}
++
+ export async function tnkPilotRooms(win, clinic, qrCandidates) {
+   if (!tnkPilotClinics.has(clinic)) return [];
+@@ -23,5 +27,5 @@ export async function tnkPilotRooms(win, clinic, qrCandidates) {
+     const data = await response.json(), room = data.room?.id;
+     if (data.stage !== 'ready' || !/^pair-[a-f0-9]{32}$/.test(room || '') || (savedRoom && savedRoom !== room)) continue;
+-    const query = new URLSearchParams({clinic, room, action:'tnk-pilot'});
++    const query = new URLSearchParams({clinic, room, action:guardianPilotAction(win)});
+     rooms.set(room,{label:String(data.room.pet || '기존 보호자')+'의 건강관리실',path:'/care/welcome/chat/?'+query+'#'+token});
+   }
+@@ -52,5 +56,5 @@ export function mountTnkPilotEntry(win, capture, savedSessions, QRCode) {
+         } else {
+           status.textContent = '이 브라우저에서 연결된 방을 찾을 수 없어요. 기존 방을 사용하던 브라우저에서 초대를 열거나 기기 연결을 이용해 주세요.';
+-          recover.href = '/care/welcome/?'+new URLSearchParams({clinic,action:'tnk-pilot'}); recover.hidden = false;
++          recover.href = '/care/welcome/?'+new URLSearchParams({clinic,action:guardianPilotAction(win)}); recover.hidden = false;
+         }
+       } catch { status.textContent = '건강관리실을 확인하지 못했어요. 병원을 다시 눌러 주세요.'; }
+@@ -63,5 +67,5 @@ export function mountTnkPilotEntry(win, capture, savedSessions, QRCode) {
+   try {
+     const qr = new QRCode(10,0);
+-    qr.addData(win.location.origin+'/care/tnk-test/#invite='+invite); qr.make();
++    qr.addData(win.location.origin+win.location.pathname+'#invite='+invite); qr.make();
+     const count = qr.getModuleCount(), scale = 4;
+     canvas.width = canvas.height = (count+8)*scale;
+diff --git a/tnk-pilot-session.mjs b/tnk-pilot-session.mjs
+index 967d6d8..7ae4c31 100644
+--- a/tnk-pilot-session.mjs
++++ b/tnk-pilot-session.mjs
+@@ -2,25 +2,32 @@ const tnkPilotOrigin = 'https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.s
+ const tnkPilotKey = 'dp-care:tnk-pilot:v1';
+ 
+-export function readTnkPilotInvite(win) {
++const appangPilotKey = 'dp-care:appang-pilot:v1';
++
++function readProviderPilotInvite(win,key) {
+   try {
+     if (win.location.origin !== tnkPilotOrigin) return '';
+-    const value = win.sessionStorage.getItem(tnkPilotKey);
++    const value = win.sessionStorage.getItem(key);
+     return /^[a-f0-9]{64}$/.test(value || '') ? value : '';
+   } catch { return ''; }
+ }
+ 
+-export function captureTnkPilotInvite(win) {
++function captureProviderPilotInvite(win,path,key) {
+   const {origin, pathname, hash} = win.location;
+-  if (origin !== tnkPilotOrigin || pathname !== '/care/tnk-test/') return '';
+-  if (!hash) return readTnkPilotInvite(win);
++  if (origin !== tnkPilotOrigin || pathname !== path) return '';
++  if (!hash) return readProviderPilotInvite(win,key);
+   const token = /^#invite=([a-f0-9]{64})$/.exec(hash)?.[1];
+   try {
+     win.history.replaceState(null, '', pathname);
+-    if (!token) { win.sessionStorage.removeItem(tnkPilotKey); return ''; }
+-    win.sessionStorage.setItem(tnkPilotKey, token);
+-    return readTnkPilotInvite(win);
++    if (!token) { win.sessionStorage.removeItem(key); return ''; }
++    win.sessionStorage.setItem(key, token);
++    return readProviderPilotInvite(win,key);
+   } catch { return ''; }
+ }
+ 
++export function readTnkPilotInvite(win) { return readProviderPilotInvite(win,tnkPilotKey); }
++export function readAppangPilotInvite(win) { return readProviderPilotInvite(win,appangPilotKey); }
++export function captureTnkPilotInvite(win) { return captureProviderPilotInvite(win,'/care/tnk-test/',tnkPilotKey); }
++export function captureAppangPilotInvite(win) { return captureProviderPilotInvite(win,'/care/appang-test/',appangPilotKey); }
++
+ export function tnkPilotRequestOptions(win, path, options = {}, pilotLaunch = false) {
+   const eligible = (path === '/api/rewards/status' && options.method === 'GET') ||
