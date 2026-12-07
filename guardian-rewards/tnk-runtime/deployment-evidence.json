@@ -1,0 +1,26 @@
+{
+  "verifiedAt": "2026-12-07T06:47:05.673112+00:00",
+  "canonicalSite": "https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.site",
+  "canonicalSourceCommit": "9b04bf6aa38dc072188e385f76d867b19a8c15f3",
+  "deployedVersion": 260,
+  "deploymentStatus": "succeeded",
+  "credentialsConfigured": false,
+  "liveAdsVerified": false,
+  "realTnkCallbackVerified": false,
+  "cashPayoutEnabled": false,
+  "tests": {
+    "tnkCore": 14,
+    "guardianUi": 8,
+    "authenticatedRouter": 5,
+    "relatedRegression": 12,
+    "total": 39,
+    "failed": 0
+  },
+  "localMigrationsApplied": 31,
+  "limitations": [
+    "No real TNK credentials or offerwall request yet",
+    "Points scoped to existing guardian room; no cross-hospital wallet merge",
+    "Hospital attribution held pending agreement; direct referral and cash payout not enabled",
+    "WEB callback form encoding needs real TNK verification"
+  ]
+}

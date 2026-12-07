@@ -1,0 +1,147 @@
+diff --git a/build.mjs b/build.mjs
+index 4d52a47..3fc6c7e 100644
+--- a/build.mjs
++++ b/build.mjs
+@@ -82,10 +82,11 @@ const directCopy=await read('chat-text-copy.mjs'),petRegistrationCards=await rea
+ const chatBookingScript=moduleBody(await read('chat-bookings.mjs'));
+ const guardianNewsScript=moduleBody(await read('care-news-ui.mjs'));
+ const guardianMenuScript=moduleBody(await read('ezi-guardian-menu.mjs'))+'\n'+moduleBody(await read('guardian-service-navigation.mjs'));
++const guardianRewardsScript=moduleBody(await read('guardian-rewards-ui.mjs'));
+ const directCopyScript=source=>"let nowonCapacity=false;\n"+chatBookingScript+'\n'+directCopy+'\n'+petRegistrationCards+'\n'+source
+  .replace("const roomPetSpecies=", "const directRegistrationCards=installRegistrationPetCards({list,nearBottom:nearEnd,keepBottom:stickToBottom});const roomPetSpecies=")
+  .replace("function requestInvite(message){", "function requestInvite(message){directRegistrationCards.clear();")
+- .replace("}catch{if(started===epoch&&!busy){setGuardianPetAccess", "}catch{if(started===epoch&&!busy){directRegistrationCards.clear();setGuardianPetAccess")
++ .replace("}catch{if(started===epoch&&!busy){clearGuardianTnkRewards();setGuardianPetAccess", "}catch{if(started===epoch&&!busy){directRegistrationCards.clear();clearGuardianTnkRewards();setGuardianPetAccess")
+  .replaceAll("return (await r.json()).pets;", "const data=await r.json();return Array.isArray(data.pets)?data.pets.map(p=>({...p,registeredAt:data.registeredAt?.[p.id]||0})):data.pets;")
+  .replace("const date=new Date(m.createdAt);", "const date=new Date(m.createdAt);if(Number.isFinite(+date))article.dataset.chatCreatedAt=String(+date);")
+  .replace("}));stickToBottom();last=key;", "}));directRegistrationCards.syncTimeline(['ezi','direct'].includes(d.clinic));stickToBottom();last=key;")
+@@ -170,7 +171,7 @@ const reviewRecordingClient=(source,setup,sendAction,enabled='d.voiceReviewEnabl
+  .replace("id:attempt.id,text:attempt.text,...", "id:attempt.id,text:attempt.text,...(attempt.reviewed||{}),...")
+  .replace("const hiddenCaption=", "const hiddenCaption=!m.reviewedVoiceText&&")
+  .replace("m.role,hiddenCaption);","m.role,a.id===m.reviewedVoiceMediaId?m.reviewedVoiceText:hiddenCaption);");
+-const guardianChatClient=careClientPrefix+nowonRecordingReview+'\n'+firstPetClient+'\n'+nativeQrClient+'\n'+guardianPcCodeClient+'\n'+guardianMenuScript+'\n'+guardianNewsScript+'\n'+floatingPointer+'\n'+guardianDesktopTools+'\n'+reviewRecordingClient(directCopyScript(script),
++const guardianChatClient=careClientPrefix+guardianRewardsScript+'\n'+nowonRecordingReview+'\n'+firstPetClient+'\n'+nativeQrClient+'\n'+guardianPcCodeClient+'\n'+guardianMenuScript+'\n'+guardianNewsScript+'\n'+floatingPointer+'\n'+guardianDesktopTools+'\n'+reviewRecordingClient(directCopyScript(script),
+  "fetch(carePath('/api/voice-preview'),{method:'POST',body:file,signal,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{authorization:'Bearer '+token,'content-type':file.type}})",'form.requestSubmit()')
+  .replace("root:document.documentElement,field,form,petDialog:", "root:document.documentElement,field,form,preserveInline:document.body.dataset.careChatStandard==='on',petDialog:")
+  .replace("let token=location.hash.slice(1);","let token=guardianPopupToken(window)||location.hash.slice(1);")
+@@ -247,6 +248,7 @@ import { openClinicLocation } from './direct-care/clinic-location-link.mjs';
+ import { buildCareRouter } from './direct-care/router.mjs';
+ import { handleAdminCareQuality } from './direct-care/admin-care-quality.mjs';
+ import { guestAuthorityFromBindings } from './direct-care/guest-authority-config.mjs';
++import { handleTnkCallback, tnkReadiness } from './direct-care/tnk-rewards.mjs';
+ ${logic.replace("from './stored-voice-intake.mjs'","from './direct-care/stored-voice-intake.mjs'").replace("from './owner-portal-origins.mjs'","from './direct-care/owner-portal-origins.mjs'")}\n${petMirror}\n${voiceBetaServer}\n${voiceAccess}\nconst VOICE_BETA_ASSETS={html:${JSON.stringify(voiceBetaHtml)},client:${JSON.stringify(voiceBetaClient)},transcript:${JSON.stringify(voiceBetaTranscript)}};\nconst GROUP_CONFIG=${config.trim()};\nconst TRANSCRIPT=${JSON.stringify(transcript)},DICTATION=${JSON.stringify(dictation)},OPENAI_DICTATION=${JSON.stringify(openaiDictation)};
+ const HEIF_WORKER=${JSON.stringify(heifWorker)},HEIF_BUNDLE=${JSON.stringify(heifBundle)},HEIF_NOTICE=${JSON.stringify(heifNotice)};
+ const CARE=${JSON.stringify(care)},EZI=${JSON.stringify(ezi)},EZI_OWNER=${JSON.stringify(eziOwner)},EZI_SCRIPT=${JSON.stringify(eziScript)},EZI_IMAGE=${JSON.stringify(eziImage)},CARE_IMAGE=${JSON.stringify(careImage)};
+@@ -280,6 +282,11 @@ export default {async fetch(request,env,ctx){
+  if(new URL(request.url).pathname.startsWith('/api/branded-25si/'))return brand25Transport(request,env,r=>this.fetch(r,env,ctx));
+  const voiceWait=ctx?.waitUntil?.bind(ctx);
+  const path=new URL(request.url).pathname;
++ if(path.startsWith('/api/rewards/tnk/callback/'))return handleTnkCallback(request,env);
++ if(path==='/api/rewards/tnk/status'){
++  if(request.method!=='GET')return new Response(null,{status:405,headers:{'cache-control':'no-store'}});
++  return Response.json(tnkReadiness(env),{headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
++ }
+  if(path==='/api/admin/care-quality')return handleAdminCareQuality(request,env);
+  if(path==='/care/clinic-location')return openClinicLocation(request,env.DP_GUEST_CARE_SUPABASE_PUBLISHABLE_KEY);
+  if(request.method==='GET'&&['/care/welcome/ezi.webmanifest','/care/welcome/clinic.webmanifest','/care/welcome/clinic-news-sw.js'].includes(path)){
+@@ -425,5 +432,5 @@ await copyFile('.openai/hosting.json','dist/.openai/hosting.json');
+ await writeFile('dist/server/index.js',worker);
+ 
+ await mkdir('dist/server/direct-care',{recursive:true});
+-for(const f of ['admin-care-quality.mjs','owner-portal-origins.mjs','clinic-location-link.mjs','guardian-clinic-assets.mjs','care-bookings.mjs','care-news.mjs','stored-voice-intake.mjs','openai-transcription.mjs','voice-intake-fields.mjs','voice-summary-compact.mjs','typed-intake-fields.mjs','inquiry-clinical-facts.mjs','inquiry-topic-fallback.mjs','inquiry-summary.mjs','router.mjs','guest-room-service.mjs','guardian-device-pair.mjs','guardian-manual-pair.mjs','guardian-admission.mjs','ezi-supabase-authority.mjs','owner-gate.mjs','guest-authority-config.mjs','pet-mirror.mjs'])await copyFile(f,'dist/server/direct-care/'+f);
++for(const f of ['tnk-rewards.mjs','admin-care-quality.mjs','owner-portal-origins.mjs','clinic-location-link.mjs','guardian-clinic-assets.mjs','care-bookings.mjs','care-news.mjs','stored-voice-intake.mjs','openai-transcription.mjs','voice-intake-fields.mjs','voice-summary-compact.mjs','typed-intake-fields.mjs','inquiry-clinical-facts.mjs','inquiry-topic-fallback.mjs','inquiry-summary.mjs','router.mjs','guest-room-service.mjs','guardian-device-pair.mjs','guardian-manual-pair.mjs','guardian-admission.mjs','ezi-supabase-authority.mjs','owner-gate.mjs','guest-authority-config.mjs','pet-mirror.mjs'])await copyFile(f,'dist/server/direct-care/'+f);
+ await writeFile('dist/server/direct-care/logic.mjs',"import {handlePetMirror,readLegacyInquiryPet} from './pet-mirror.mjs';\n"+logic);
+diff --git a/client.js b/client.js
+index 3e26c4f..07cbd25 100644
+--- a/client.js
++++ b/client.js
+@@ -282,10 +282,16 @@ function setVoiceIntakeAccess(room){
+  $('owner-voice-transcript-guide').hidden=!ownerVoiceTranscript;
+  pick.setAttribute('aria-label',guardianVoiceIntake?'사진·동영상·녹음 파일 선택':'사진·동영상 선택');
+ }
++let guardianTnkUi=null;
++function clearGuardianTnkRewards(){guardianTnkUi?.reset();}
+ function syncCareExtras(room,requestFor){
+  if(typeof syncEziGuardianMenu==='function')syncEziGuardianMenu(room);
+  if(typeof syncCareChatBookings==='function')syncCareChatBookings(room,requestFor);
+  if(typeof syncGuardianCareNews==='function')syncGuardianCareNews(room,requestFor);
++ if(typeof installGuardianTnkRewards==='function'){
++  if(room?.role==='guardian'&&['ezi','direct'].includes(room.clinic))guardianTnkUi=installGuardianTnkRewards({doc:document,requestFor});
++  else clearGuardianTnkRewards();
++ }
+ }
+ function clearMedia(){for(const url of shown)URL.revokeObjectURL(url);shown.clear();stillBlobs.clear();loadedMedia.clear();}
+ function media(url,type){
+@@ -686,6 +692,7 @@ function showRoomGreeting(role,clinic){
+  if($('room-greeting-text').textContent!==wording)$('room-greeting-text').textContent=wording;
+ }
+ function requestInvite(message){
++ clearGuardianTnkRewards();
+  setVoiceIntakeAccess(null);
+  setGuardianPetAccess(false);
+  placeClinicHeader(null);
+@@ -1393,7 +1400,7 @@ else{
+     }catch(e){$('purge-result').textContent=e.message;}
+     finally{purgeButton.disabled=false;}
+    }; $('hello').hidden=role!=='guardian';form.hidden=false;if(!busy){if(!pending&&!dictation.active()&&!dictation.retryAvailable?.()){status.textContent=label[role]+' · 연결됨';status.classList.add('connected');}field.disabled=send.disabled=pick.disabled=voiceToggle.disabled=false;sample.hidden=sampleVideo.hidden=sampleAudio.hidden=location.search!=='?sample=1';updateRecordingButton();}
+-  }catch{if(started===epoch&&!busy){setGuardianPetAccess(false);showRoomGreeting(null);setVoiceIntakeAccess(null);status.classList.remove('connected');status.textContent='대화를 확인할 수 없습니다. 초대 링크와 연결 상태를 확인해 주세요.';field.disabled=send.disabled=pick.disabled=voiceToggle.disabled=true;void endVoice(true);if(viewer.open)dismissPhoto();clearMedia();list.replaceChildren();last=null;}}
++  }catch{if(started===epoch&&!busy){clearGuardianTnkRewards();setGuardianPetAccess(false);showRoomGreeting(null);setVoiceIntakeAccess(null);status.classList.remove('connected');status.textContent='대화를 확인할 수 없습니다. 초대 링크와 연결 상태를 확인해 주세요.';field.disabled=send.disabled=pick.disabled=voiceToggle.disabled=true;void endVoice(true);if(viewer.open)dismissPhoto();clearMedia();list.replaceChildren();last=null;}}
+   finally{polling=false;if(started!==epoch&&!busy)void poll();}
+  }
+  form.addEventListener('submit',async e=>{
+diff --git a/drizzle/meta/_journal.json b/drizzle/meta/_journal.json
+index 8235311..73484e4 100644
+--- a/drizzle/meta/_journal.json
++++ b/drizzle/meta/_journal.json
+@@ -187,6 +187,7 @@
+     {"idx":26,"version":"6","when":1795934000000,"tag":"0027_guardian_device_pairing","breakpoints":true},
+     {"idx":27,"version":"6","when":1795934000001,"tag":"0028_guardian_manual_pair","breakpoints":true},
+     {"idx":28,"version":"6","when":1795953500000,"tag":"0029_nowon_long_chat_text","breakpoints":true},
+-    {"idx":29,"version":"6","when":1795957680000,"tag":"0030_reviewed_voice_text","breakpoints":true}
++    {"idx":29,"version":"6","when":1795957680000,"tag":"0030_reviewed_voice_text","breakpoints":true},
++    {"idx":30,"version":"6","when":1796626800000,"tag":"0031_tnk_rewards","breakpoints":true}
+   ]
+ }
+diff --git a/guest-room-service.mjs b/guest-room-service.mjs
+index ab2b675..45c7b0b 100644
+--- a/guest-room-service.mjs
++++ b/guest-room-service.mjs
+@@ -5,6 +5,7 @@ import {createGuardianAdmission} from './guardian-admission.mjs';
+ import {typedIntakeAcknowledgements} from './typed-intake-fields.mjs';
+ import {handleCareBookings} from './care-bookings.mjs';
+ import {handleClinicNews} from './care-news.mjs';
++import {handleGuardianTnkRewards} from './tnk-rewards.mjs';
+ 
+ // Strip the optional composer heading before selecting the latest written enquiry.
+ // Keeping this filter inside the correlated query preserves the last enquiry after a thank-you.
+@@ -247,6 +248,9 @@ export function createGuestRoomService({db,enabled=false,readApproval,checkRate,
+    }else{return json(403,{error:'CARE_DENIED'});}
+    if(!row)return json(404,{error:'CARE_NOT_FOUND'});
+    const target=new URL(req.url);
++   if(target.pathname.startsWith('/api/rewards/')){
++    return handleGuardianTnkRewards({request:req,db,env:bindings,scope:{role:side,clinic,hospitalId,roomId:row.id}});
++   }
+    if(target.pathname==='/api/voice-preview'){
+     if((!allApproved&&clinic!=='310000001020250003'&&clinic!==storedVoicePilotClinic)||req.method!=='POST'||target.search)return json(404,{error:'CARE_NOT_FOUND'});
+     if(side==='owner'&&(await preflight(clinic))?.hospitalId!==hospitalId)return json(403,{error:'CARE_DENIED'});
+diff --git a/router.mjs b/router.mjs
+index 7ce283e..3023e32 100644
+--- a/router.mjs
++++ b/router.mjs
+@@ -44,7 +44,7 @@ export function buildCareRouter({db,bindings,ownerAccess,readApproval,checkRate,
+   }
+   if(!path.pathname.startsWith(prefix+'/'))return null;
+   const suffix=path.pathname.slice(prefix.length);
+-  if(!/^\/(?:messages|chat-text|voice-preview|pet-cards|bookings|news|media(?:\/[0-9a-f-]{36})?)$/.test(suffix))return new Response(null,{status:404});
++  if(!/^\/(?:messages|chat-text|voice-preview|pet-cards|bookings|news|rewards\/(?:status|launch)|media(?:\/[0-9a-f-]{36})?)$/.test(suffix))return new Response(null,{status:404});
+   const clinic=path.searchParams.get('clinic'),room=path.searchParams.get('room'),side=path.searchParams.get('side');
+   const remaining=new URLSearchParams(path.search);
+   for(const key of ['clinic','room','side']){
+@@ -52,6 +52,7 @@ export function buildCareRouter({db,bindings,ownerAccess,readApproval,checkRate,
+    remaining.delete(key);
+   }
+   if(suffix==='/voice-preview'&&(!['guardian','owner'].includes(side)||request.method!=='POST'||remaining.size))return new Response(null,{status:404});
++  if(suffix.startsWith('/rewards/')&&(side!=='guardian'||remaining.size))return new Response(null,{status:403});
+   path.pathname='/api'+suffix;path.search=remaining.toString();
+   const chatRequest=new Request(path,request);
+   return service.relayChat(chatRequest,clinic,room,side);
