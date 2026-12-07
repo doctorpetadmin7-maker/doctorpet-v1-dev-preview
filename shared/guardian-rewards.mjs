@@ -24,6 +24,7 @@ export function renderGuardianRewardPreview() {
   </section><section class="panel section"><h2>포인트 적립하기</h2>
     <p>연동 예정 광고 파트너 8곳입니다. 실제 제휴 완료 또는 광고 제공을 의미하지 않습니다.</p>
     <div class="guardian-categories">${PROVIDERS.map(p=>`<div data-reward-provider="${p.id}">${p.name}<small>제휴·연동 준비 중</small></div>`).join('')}</div>
+    <p><a class="secondary" href="./guardian-rewards/tnk-preview.html">TNK 모의 적립 체험</a></p>
     <p>광고 시청·미션은 제휴사별 제공 방식과 이용 조건을 확인한 뒤 연결합니다.</p>
   </section><section class="panel section"><h2>리워드 오픈몰</h2>
     <div class="guardian-categories"><div>사료·간식<small>상품 준비 중</small></div><div>반려동물 용품<small>상품 준비 중</small></div><div>쿠폰·혜택<small>상품 준비 중</small></div></div>
