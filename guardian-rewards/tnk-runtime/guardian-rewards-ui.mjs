@@ -1,4 +1,6 @@
+import {readTnkPilotInvite, tnkPilotRequestOptions} from './tnk-pilot-session.mjs';
 const tnkGuardianInstallations = new WeakMap();
+const tnkPilotInstructions = 'TNK에서 ‘Tnk Reward Test (Web)’를 선택해 참여한 뒤 이 방으로 돌아와 ‘적립 내용 새로 확인’을 눌러 주세요.';
 const tnkWaitingMessage = 'TNK 광고 연결을 준비하고 있어요. 준비되면 여기에서 참여할 수 있어요.';
 
 export function formatTnkPoints(value) {
@@ -24,12 +26,12 @@ export function safeTnkOfferwallUrl(value) {
 
 // The caller supplies the existing guardian session request function. No session
 // token, clinic lookup, or browser persistence is introduced by this UI.
-export function createGuardianTnkController({requestFor, onChange = () => {}}) {
+export function createGuardianTnkController({requestFor, hasPilotInvite = () => false, onChange = () => {}}) {
   let generation = 0, pending = null;
-  let state = Object.freeze({phase:'idle', balancePoints:null, consent:false, url:null, message:''});
+  let state = Object.freeze({phase:'idle', pilot:false, testBalancePoints:null, balancePoints:null, consent:false, url:null, message:''});
   const publish = change => { state = Object.freeze({...state, ...change}); onChange(state); };
   const cancel = () => { generation++; pending?.abort(); pending = null; };
-  const expired = () => publish({phase:'expired', consent:false, url:null, balancePoints:null,
+  const expired = () => publish({phase:'expired', pilot:false, testBalancePoints:null, consent:false, url:null, balancePoints:null,
     message:'보호자 연결을 다시 확인해 주세요. 건강관리실을 다시 열면 이어서 이용할 수 있어요.'});
   async function responseBody(response) {
     if (response.status === 401 || response.status === 403) return {expired:true};
@@ -41,7 +43,7 @@ export function createGuardianTnkController({requestFor, onChange = () => {}}) {
     async load() {
       cancel();
       const revision = generation, abort = new AbortController(); pending = abort;
-      publish({phase:'loading', balancePoints:null, consent:false, url:null, message:'포인트 정보를 확인하고 있어요.'});
+      publish({phase:'loading', pilot:false, testBalancePoints:null, balancePoints:null, consent:false, url:null, message:'포인트 정보를 확인하고 있어요.'});
       try {
         const result = await responseBody(await requestFor('/api/rewards/status', {method:'GET', signal:abort.signal}));
         if (revision !== generation) return false;
@@ -51,8 +53,12 @@ export function createGuardianTnkController({requestFor, onChange = () => {}}) {
             data.status !== (data.available ? 'READY' : 'WAITING_FOR_CONFIGURATION')) throw new Error('INVALID_STATUS');
         const balancePoints = data.balanceStatus === 'UNAVAILABLE' ? null : data.balancePoints;
         if (balancePoints !== null) formatTnkPoints(balancePoints);
-        publish({phase:data.available ? 'ready' : 'waiting', balancePoints,
-          message:data.available ? '광고별 참여 조건과 적립 포인트를 확인한 뒤 선택해 주세요.' : tnkWaitingMessage});
+        const pilot = !data.available && data.pilotAvailable === true && hasPilotInvite();
+        const testBalancePoints = data.testBalancePoints ?? null;
+        if (testBalancePoints !== null) formatTnkPoints(testBalancePoints);
+        const message = pilot ? tnkPilotInstructions : data.available ? '광고별 참여 조건과 적립 포인트를 확인한 뒤 선택해 주세요.' :
+          hasPilotInvite() ? '이 방에서 사용할 수 있는 테스트 초대가 없어요. 초대 기간과 참여한 건강관리실을 확인해 주세요.' : tnkWaitingMessage;
+        publish({phase:(pilot || data.available) ? 'ready' : 'waiting', pilot, balancePoints, testBalancePoints, message});
         return true;
       } catch {
         if (revision === generation) publish({phase:'error', consent:false, url:null,
@@ -63,21 +69,31 @@ export function createGuardianTnkController({requestFor, onChange = () => {}}) {
     setConsent(value) {
       if (!['ready','link'].includes(state.phase)) return;
       publish({phase:'ready', consent:value === true, url:null,
-        message:'광고별 참여 조건과 적립 포인트를 확인한 뒤 선택해 주세요.'});
+        message:state.pilot ? tnkPilotInstructions : '광고별 참여 조건과 적립 포인트를 확인한 뒤 선택해 주세요.'});
     },
     async launch() {
       if (state.phase !== 'ready' || state.consent !== true || pending) return false;
       const revision = generation, abort = new AbortController(); pending = abort;
       publish({phase:'opening', url:null, message:'TNK 광고 목록을 연결하고 있어요.'});
       try {
-        const result = await responseBody(await requestFor('/api/rewards/launch', {
+        const response = await requestFor('/api/rewards/launch', {
           method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({consent:true}), signal:abort.signal,
-        }));
+        });
+        if (revision !== generation) return false;
+        if (state.pilot && response.status === 403) {
+          const error = await response.clone().json().catch(()=>null);
+          if (revision !== generation) return false;
+          if (error?.status === 'PILOT_INVITATION_UNAVAILABLE') {
+            publish({phase:'waiting', pilot:false, consent:false, url:null, message:'테스트 초대가 만료되었거나 다른 방에서 사용 중이에요. 받은 초대 링크와 참여한 방을 확인해 주세요.'});
+            return false;
+          }
+        }
+        const result = await responseBody(response);
         if (revision !== generation) return false;
         if (result.expired) { expired(); return false; }
         const url = safeTnkOfferwallUrl(result.data?.url);
-        if (!url) throw new Error('INVALID_DESTINATION');
-        publish({phase:'link', url, message:'아래에서 TNK 광고 목록을 열 수 있어요. 참여 후 돌아와 적립 내용을 확인해 주세요.'});
+        if (!url || state.pilot !== (result.data?.mode === 'TEST_PILOT')) throw new Error('INVALID_DESTINATION');
+        publish({phase:'link', url, message:state.pilot ? tnkPilotInstructions : '아래에서 TNK 광고 목록을 열 수 있어요. 참여 후 돌아와 적립 내용을 확인해 주세요.'});
         return true;
       } catch {
         if (revision === generation) publish({phase:'error', consent:false, url:null,
@@ -87,7 +103,7 @@ export function createGuardianTnkController({requestFor, onChange = () => {}}) {
     },
     reset() {
       cancel();
-      publish({phase:'idle', balancePoints:null, consent:false, url:null, message:''});
+      publish({phase:'idle', pilot:false, testBalancePoints:null, balancePoints:null, consent:false, url:null, message:''});
     },
   };
 }
@@ -138,6 +154,8 @@ export function installGuardianTnkRewards({doc = document, requestFor}) {
   const closeButton = element('button','닫기',head); closeButton.type = 'button';
   const balance = element('p','적립 포인트',dialog,'tnk-balance');
   const balanceValue = element('strong','확인 중',balance);
+  const testBalance = element('p','테스트 포인트',dialog,'tnk-balance');
+  const testBalanceValue = element('strong',null,testBalance);
   const status = element('p',null,dialog); status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
   element('p','광고 참여는 선택이에요. 광고에 참여하지 않아도 무료 건강관리실을 이용할 수 있어요.',dialog,'tnk-note');
   const consentLabel = element('label',null,dialog,'tnk-consent');
@@ -149,12 +167,18 @@ export function installGuardianTnkRewards({doc = document, requestFor}) {
   destination.target = '_blank'; destination.rel = 'noopener noreferrer'; destination.referrerPolicy = 'no-referrer';
   const refreshButton = element('button','적립 내용 새로 확인',actions); refreshButton.type = 'button';
   element('p','이 화면에서는 적립 포인트를 확인할 수 있어요. 사용·교환 기능은 아직 제공되지 않습니다.',dialog,'tnk-note');
-  const controller = createGuardianTnkController({requestFor:(...args)=>currentRequest(...args), onChange:state=>{
+  const win = doc.defaultView;
+  const controller = createGuardianTnkController({hasPilotInvite:()=>Boolean(readTnkPilotInvite(win)),
+    requestFor:(path,options)=>currentRequest(path,tnkPilotRequestOptions(win,path,options,controller.state.pilot)), onChange:state=>{
     const busy = ['loading','opening'].includes(state.phase);
     dialog.setAttribute('aria-busy',String(busy));
     status.textContent = state.message;
     balanceValue.textContent = state.balancePoints === null ? '확인 중' : formatTnkPoints(state.balancePoints)+' P';
     balance.hidden = state.balancePoints === null;
+    testBalance.hidden = state.testBalancePoints === null || (!state.pilot && !readTnkPilotInvite(win) && state.testBalancePoints === '0');
+    testBalanceValue.textContent = state.testBalancePoints === null ? '' : formatTnkPoints(state.testBalancePoints)+' P';
+    destination.textContent = state.pilot ? 'TNK 테스트 광고 목록 열기' : '광고 목록 열기';
+    launchButton.textContent = state.pilot ? '테스트 광고 연결하기' : '광고 연결하기';
     consentLabel.hidden = !['ready','opening','link'].includes(state.phase);
     checkbox.checked = state.consent; checkbox.disabled = busy;
     launchButton.hidden = !['ready','opening'].includes(state.phase);
@@ -193,5 +217,6 @@ export function installGuardianTnkRewards({doc = document, requestFor}) {
   };
   tnkGuardianInstallations.set(doc,{api,update(nextRequest){currentRequest=nextRequest;entry.hidden=false;}});
   controller.reset();
+  if (readTnkPilotInvite(win) && new URLSearchParams(win.location.search).get('action') === 'tnk-pilot') open();
   return api;
 }

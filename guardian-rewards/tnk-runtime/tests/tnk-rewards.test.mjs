@@ -13,7 +13,7 @@ const scope = {role: 'guardian', clinic, hospitalId: hospital, roomId};
 let schema;
 const nativeDigest = crypto.subtle.digest.bind(crypto.subtle);
 before(async () => {
-  schema = (await Promise.all(['0015_guest_room_store.sql', '0031_tnk_rewards.sql', '0032_tnk_dashboard_test_receipts.sql'].map(file => readFile(new URL('../drizzle/' + file, import.meta.url), 'utf8')))).join('\n');
+  schema = (await Promise.all(['0015_guest_room_store.sql', '0031_tnk_rewards.sql', '0032_tnk_dashboard_test_receipts.sql', '0033_tnk_guardian_pilot.sql'].map(file => readFile(new URL('../drizzle/' + file, import.meta.url), 'utf8')))).join('\n');
   // Node lacks Workers' documented MD5 WebCrypto extension. Only this legacy
   // digest is adapted; production code and real SQLite transactions run intact.
   crypto.subtle.digest = async (algorithm, data) => String(algorithm).toUpperCase() === 'MD5'
@@ -87,6 +87,96 @@ const launch = async f => {
   return response.json();
 };
 const countFinancial = f => ['dp_tnk_receipts', 'dp_tnk_point_ledger', 'dp_tnk_hospital_attribution_pending'].map(table => f.count(table));
+
+function pilotFixture() {
+  const f = fixture();
+  f.env.DP_TNK_MODE = 'off';
+  delete f.env.DP_TNK_APPROVED;
+  f.env.DP_TNK_PILOT_TOKEN = 'c'.repeat(64);
+  f.env.DP_TNK_PILOT_UNTIL = String(Date.now() + 3600000);
+  const headers = {'X-DrPet-TNK-Pilot': f.env.DP_TNK_PILOT_TOKEN};
+  const pilot = (path, options={}) => f.guardian(path, {headers, ...options});
+  return {...f, headers, pilot};
+}
+
+test('private mobile pilot requires an authenticated guardian, valid short-lived invitation and explicit consent before claiming the sole room', async () => {
+  const f = pilotFixture();
+  const details = await (await f.pilot('status')).json();
+  assert.equal(details.available, false);
+  assert.equal(details.pilotAvailable, true);
+  assert.equal(details.testBalancePoints, '0');
+  assert.equal((await (await f.guardian()).json()).pilotAvailable, false);
+  assert.equal((await f.guardian('launch')).status, 503);
+  assert.equal((await f.pilot('launch',{scope:{...scope,role:'owner'}})).status, 403);
+  assert.equal((await f.pilot('launch',{scope:{...scope,hospitalId:otherHospital}})).status, 403);
+  assert.equal((await f.pilot('launch',{headers:{...f.headers,origin:'https://untrusted.example'}})).status, 403);
+  assert.equal((await f.pilot('launch',{body:'{"consent":false}'})).status, 400);
+  const bad = {...f.headers,'X-DrPet-TNK-Pilot':'d'.repeat(64)};
+  assert.equal((await f.pilot('launch',{headers:bad})).status, 403);
+  const until = f.env.DP_TNK_PILOT_UNTIL;
+  for (const invalid of [Date.now()-1000,Date.now()+3*86400000,'NaN','']) {
+    f.env.DP_TNK_PILOT_UNTIL = String(invalid);
+    assert.equal((await f.pilot('launch')).status, 403);
+  }
+  f.env.DP_TNK_PILOT_UNTIL = until;
+  f.env.DP_TNK_APPROVED = 'on';
+  assert.equal((await f.pilot('launch')).status, 403);
+  assert.equal(f.count('dp_tnk_pilot_room'), 0);
+  assert.deepEqual(countFinancial(f), [0,0,0]);
+  f.sql.close();
+});
+
+test('concurrent pilot claims by different authenticated rooms have one winner; its token is stable and never sent to the paid participant table', async () => {
+  const f = pilotFixture(), rooms = [roomId,otherRoom];
+  const responses = await Promise.all(rooms.map(id => f.pilot('launch',{scope:{...scope,roomId:id}})));
+  assert.deepEqual(responses.map(r=>r.status).sort(), [200,403]);
+  const winner = responses.findIndex(r=>r.status===200), loser = 1-winner;
+  const issued = await responses[winner].json();
+  assert.equal(issued.mode, 'TEST_PILOT');
+  const external = new URL(issued.url);
+  assert.equal(external.origin, 'https://api3.tnkfactory.com');
+  assert.deepEqual([...external.searchParams.keys()].sort(), ['app_id','md_user_nm']);
+  assert.equal(external.searchParams.get('md_user_nm'), issued.participantToken);
+  assert.equal(issued.url.includes(f.env.DP_TNK_PILOT_TOKEN), false);
+  for (const i of [winner,loser]) {
+    const data = await (await f.pilot('status',{scope:{...scope,roomId:rooms[i]}})).json();
+    assert.equal(data.pilotAvailable, i===winner);
+  }
+  const again = await (await f.pilot('launch',{scope:{...scope,roomId:rooms[winner]}})).json();
+  assert.equal(again.participantToken,issued.participantToken);
+  assert.equal(f.count('dp_tnk_pilot_room'),1);
+  assert.equal(f.count('dp_tnk_participants'),0);
+  f.sql.close();
+});
+
+test('only signed callbacks for the enrolled pilot and verified test offer credit; expiry drains late delivery and preserves isolated per-room test balance', async () => {
+  const f = pilotFixture(), {participantToken} = await (await f.pilot('launch')).json();
+  const known = {app_nm:'Tnk Reward Test (Web)',app_id:'98765',pay_pnt:'1',pay_amt:'1.0'};
+  const diagnostic = {diagnostic:true};
+  const params = f.parameters(participantToken,known);
+  const expired = Date.now()-1000;
+  f.env.DP_TNK_PILOT_UNTIL = String(expired);
+  assert.equal((await f.pilot('launch')).status,403);
+  assert.equal((await f.callback(params)).status,403);
+  assert.equal((await f.callback(f.parameters(participantToken,{...known,app_nm:'Another test campaign'}),diagnostic)).status,403);
+  assert.equal((await f.callback(f.parameters('dp_'+'Z'.repeat(32),known),diagnostic)).status,403);
+  const bogus = new URLSearchParams(params); bogus.set('md_chk','0'.repeat(32));
+  assert.equal((await f.callback(bogus,diagnostic)).status,403);
+  assert.equal(f.count('dp_tnk_pilot_points'),0);
+  const responses = await Promise.all([f.callback(params,diagnostic), f.callback(params,diagnostic)]);
+  assert.deepEqual(responses.map(r=>r.status),[200,200]);
+  const bodies = await Promise.all(responses.map(r=>r.json()));
+  assert.equal(bodies.every(r=>r.status==='PILOT_TEST_CREDITED'),true);
+  assert.equal(bodies.filter(r=>!r.duplicate).length,1);
+  assert.equal((await f.callback(f.parameters(participantToken,{...known,pay_pnt:'999'}),diagnostic)).status,409);
+  const own = await (await f.guardian()).json();
+  assert.equal(own.testBalancePoints,'1'); assert.equal(own.balancePoints,'0'); assert.equal(own.pilotAvailable,false);
+  const other = await (await f.guardian('status',{scope:{...scope,roomId:otherRoom}})).json();
+  assert.equal(other.testBalancePoints,'0');
+  assert.equal(f.count('dp_tnk_dashboard_test_receipts'),0);
+  assert.deepEqual(countFinancial(f),[0,0,0]);
+  f.sql.close();
+});
 
 test('dashboard tests authenticate, deduplicate and detect changes without enrolling a member or touching financial tables', async () => {
   const f = fixture(), options = {diagnostic: true};

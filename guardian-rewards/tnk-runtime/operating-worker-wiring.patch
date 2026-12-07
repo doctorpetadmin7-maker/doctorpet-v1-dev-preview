@@ -1,12 +1,28 @@
 diff --git a/build.mjs b/build.mjs
-index 4d52a47..1bc1122 100644
+index 4d52a47..99a5926 100644
 --- a/build.mjs
 +++ b/build.mjs
-@@ -82,10 +82,11 @@ const directCopy=await read('chat-text-copy.mjs'),petRegistrationCards=await rea
+@@ -64,6 +64,15 @@ const [marketplaceContract,marketplacePure,marketplaceServer]=await Promise.all(
+ const moduleBody=source=>source.replace(/^export\s+(?=(?:async\s+)?(?:function|class|const|let|var)\b)/gm,'');
+ const heifWorker=await read('heif-worker.js'),heifBundle=await read('vendor/heif/libheif-1.23.5.js'),heifNotice=(await Promise.all(['SOURCE.txt','LICENSE.txt','wrapper-LICENSE.txt'].map(f=>read('vendor/heif/'+f)))).join('\n\n');
+ const nativeQrClient=moduleBody(await read('guardian-native-qr.mjs'));
++const tnkPilotSession = moduleBody(await read('tnk-pilot-session.mjs'));
++const qrNames = ['index','QR8bitByte','QRBitBuffer','QRErrorCorrectLevel','QRMaskPattern','QRMath','QRMode','QRPolynomial','QRRSBlock','QRUtil'];
++const qrModules = await Promise.all(qrNames.map(async name=>
++  JSON.stringify('./'+name)+':function(module,exports,require){\n'+await read('vendor/guardian-qr/'+name+'.js')+'\n}'));
++const tnkQrScript = 'const tnkVendorModules={'+qrModules.join(',')+'}, tnkVendorCache={};\n'+
++  'function tnkVendorLoad(name){if(!tnkVendorCache[name]){const module={exports:{}};tnkVendorCache[name]=module;tnkVendorModules[name](module,module.exports,tnkVendorLoad);}return tnkVendorCache[name].exports;}';
++const tnkPilotAssets = {page:await read('tnk-pilot-entry.html'),notice:await read('vendor/guardian-qr/LICENSE'),
++  client:[tnkPilotSession,nativeQrClient,tnkQrScript,moduleBody(await read('tnk-pilot-entry.mjs')),
++    "mountTnkPilotEntry(window,captureTnkPilotInvite,verifiedQrSessions,tnkVendorLoad('./index'));"].join('\n')};
+ const guardianWelcomeAssets={
+  eziQrHtml:await read('care-welcome-ezi-qr.html'),
+  newsServiceWorker:await read('clinic-news-sw.js'),
+@@ -82,10 +91,11 @@ const directCopy=await read('chat-text-copy.mjs'),petRegistrationCards=await rea
  const chatBookingScript=moduleBody(await read('chat-bookings.mjs'));
  const guardianNewsScript=moduleBody(await read('care-news-ui.mjs'));
  const guardianMenuScript=moduleBody(await read('ezi-guardian-menu.mjs'))+'\n'+moduleBody(await read('guardian-service-navigation.mjs'));
-+const guardianRewardsScript=moduleBody(await read('guardian-rewards-ui.mjs'));
++const guardianRewardsScript=tnkPilotSession+'\n'+moduleBody((await read('guardian-rewards-ui.mjs')).replace("import {readTnkPilotInvite, tnkPilotRequestOptions} from './tnk-pilot-session.mjs';",''));
  const directCopyScript=source=>"let nowonCapacity=false;\n"+chatBookingScript+'\n'+directCopy+'\n'+petRegistrationCards+'\n'+source
   .replace("const roomPetSpecies=", "const directRegistrationCards=installRegistrationPetCards({list,nearBottom:nearEnd,keepBottom:stickToBottom});const roomPetSpecies=")
   .replace("function requestInvite(message){", "function requestInvite(message){directRegistrationCards.clear();")
@@ -15,7 +31,7 @@ index 4d52a47..1bc1122 100644
   .replaceAll("return (await r.json()).pets;", "const data=await r.json();return Array.isArray(data.pets)?data.pets.map(p=>({...p,registeredAt:data.registeredAt?.[p.id]||0})):data.pets;")
   .replace("const date=new Date(m.createdAt);", "const date=new Date(m.createdAt);if(Number.isFinite(+date))article.dataset.chatCreatedAt=String(+date);")
   .replace("}));stickToBottom();last=key;", "}));directRegistrationCards.syncTimeline(['ezi','direct'].includes(d.clinic));stickToBottom();last=key;")
-@@ -170,7 +171,7 @@ const reviewRecordingClient=(source,setup,sendAction,enabled='d.voiceReviewEnabl
+@@ -170,7 +180,7 @@ const reviewRecordingClient=(source,setup,sendAction,enabled='d.voiceReviewEnabl
   .replace("id:attempt.id,text:attempt.text,...", "id:attempt.id,text:attempt.text,...(attempt.reviewed||{}),...")
   .replace("const hiddenCaption=", "const hiddenCaption=!m.reviewedVoiceText&&")
   .replace("m.role,hiddenCaption);","m.role,a.id===m.reviewedVoiceMediaId?m.reviewedVoiceText:hiddenCaption);");
@@ -24,7 +40,7 @@ index 4d52a47..1bc1122 100644
   "fetch(carePath('/api/voice-preview'),{method:'POST',body:file,signal,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{authorization:'Bearer '+token,'content-type':file.type}})",'form.requestSubmit()')
   .replace("root:document.documentElement,field,form,petDialog:", "root:document.documentElement,field,form,preserveInline:document.body.dataset.careChatStandard==='on',petDialog:")
   .replace("let token=location.hash.slice(1);","let token=guardianPopupToken(window)||location.hash.slice(1);")
-@@ -247,6 +248,7 @@ import { openClinicLocation } from './direct-care/clinic-location-link.mjs';
+@@ -247,6 +257,7 @@ import { openClinicLocation } from './direct-care/clinic-location-link.mjs';
  import { buildCareRouter } from './direct-care/router.mjs';
  import { handleAdminCareQuality } from './direct-care/admin-care-quality.mjs';
  import { guestAuthorityFromBindings } from './direct-care/guest-authority-config.mjs';
@@ -32,11 +48,26 @@ index 4d52a47..1bc1122 100644
  ${logic.replace("from './stored-voice-intake.mjs'","from './direct-care/stored-voice-intake.mjs'").replace("from './owner-portal-origins.mjs'","from './direct-care/owner-portal-origins.mjs'")}\n${petMirror}\n${voiceBetaServer}\n${voiceAccess}\nconst VOICE_BETA_ASSETS={html:${JSON.stringify(voiceBetaHtml)},client:${JSON.stringify(voiceBetaClient)},transcript:${JSON.stringify(voiceBetaTranscript)}};\nconst GROUP_CONFIG=${config.trim()};\nconst TRANSCRIPT=${JSON.stringify(transcript)},DICTATION=${JSON.stringify(dictation)},OPENAI_DICTATION=${JSON.stringify(openaiDictation)};
  const HEIF_WORKER=${JSON.stringify(heifWorker)},HEIF_BUNDLE=${JSON.stringify(heifBundle)},HEIF_NOTICE=${JSON.stringify(heifNotice)};
  const CARE=${JSON.stringify(care)},EZI=${JSON.stringify(ezi)},EZI_OWNER=${JSON.stringify(eziOwner)},EZI_SCRIPT=${JSON.stringify(eziScript)},EZI_IMAGE=${JSON.stringify(eziImage)},CARE_IMAGE=${JSON.stringify(careImage)};
-@@ -280,6 +282,11 @@ export default {async fetch(request,env,ctx){
+@@ -270,6 +281,7 @@ const DIRECT_CARE_PAGE_READY=true;
+ const EZI_DEVICE_PAIR_CLINIC='386000001020110005';
+ const GUARDIAN_ASSETS=${JSON.stringify(guardianWelcomeAssets)};
+ const GUARDIAN_CHAT_CLIENT=${JSON.stringify(guardianChatClient)};
++const TNK_PILOT_ASSETS=${JSON.stringify(tnkPilotAssets)};
+ const OWNER_CHAT_CLIENT=${JSON.stringify(ownerChatClient)};
+ const CHAT_COPY_STYLE=${JSON.stringify(directCopyCss+'<style>#registered-pets-in-chat{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin:8px 12px 12px;padding:7px 9px;border:1px solid #bad2c8;border-radius:9px;background:#f6fbf8;color:#234840;font-size:12px}#registered-pets-in-chat details{min-width:0}#registered-pets-in-chat summary{cursor:pointer;font-weight:750}#registered-pets-in-chat article{width:100%;padding:6px 0;overflow-wrap:anywhere}#registered-pets-in-chat article span{color:#4d6c62;margin-inline-end:7px}#registered-pets-in-chat article p{margin:2px 0 0}.dp-pet-pin-tools{flex:none}.dp-pet-pin-tools button{min-height:26px;padding:2px 6px;border:1px solid #b4cec3;border-radius:6px;background:white;color:#234840;font:inherit}#messages .dp-pet-registration-event{align-self:flex-start;max-width:min(88%,460px);margin-block:10px;background:#fff;border-inline-start:4px solid #45816f;color:#203d37;border-radius:4px 12px 12px 12px;padding:8px 12px;font-size:13px;overflow-wrap:anywhere;scroll-margin:24px}#messages .dp-pet-registration-event:focus-visible{outline:2px solid #3d7465}#messages .dp-pet-registration-event p{margin:4px 0 0}#messages .dp-pet-registration-event time{display:block;margin-top:4px;color:#4d6c62;font-size:11px}</style>')};
+ const DIRECT_CHAT_PAGE=PAGE.replaceAll('[data-clinic="ezi"]',':is([data-clinic="ezi"],[data-clinic="direct"])');
+@@ -280,6 +292,18 @@ export default {async fetch(request,env,ctx){
   if(new URL(request.url).pathname.startsWith('/api/branded-25si/'))return brand25Transport(request,env,r=>this.fetch(r,env,ctx));
   const voiceWait=ctx?.waitUntil?.bind(ctx);
   const path=new URL(request.url).pathname;
 + if(path.startsWith('/api/rewards/tnk/callback/')||path.startsWith('/api/rewards/tnk/callback-test/'))return handleTnkCallback(request,env);
++ if(path.startsWith('/care/tnk-test/')){
++  const assets={'/care/tnk-test/':['page','text/html'],'/care/tnk-test/entry.mjs':['client','text/javascript'],'/care/tnk-test/qr-license.txt':['notice','text/plain']};
++  if(!Object.hasOwn(assets,path)||new URL(request.url).search)return new Response(null,{status:404,headers:security});
++  if(request.method!=='GET')return new Response(null,{status:405,headers:{...security,allow:'GET'}});
++  const [key,type]=assets[path];
++  return new Response(TNK_PILOT_ASSETS[key],{headers:{...security,'content-type':type+'; charset=utf-8'}});
++ }
 + if(path==='/api/rewards/tnk/status'){
 +  if(request.method!=='GET')return new Response(null,{status:405,headers:{'cache-control':'no-store'}});
 +  return Response.json(tnkReadiness(env),{headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
@@ -44,7 +75,7 @@ index 4d52a47..1bc1122 100644
   if(path==='/api/admin/care-quality')return handleAdminCareQuality(request,env);
   if(path==='/care/clinic-location')return openClinicLocation(request,env.DP_GUEST_CARE_SUPABASE_PUBLISHABLE_KEY);
   if(request.method==='GET'&&['/care/welcome/ezi.webmanifest','/care/welcome/clinic.webmanifest','/care/welcome/clinic-news-sw.js'].includes(path)){
-@@ -425,5 +432,5 @@ await copyFile('.openai/hosting.json','dist/.openai/hosting.json');
+@@ -425,5 +449,5 @@ await copyFile('.openai/hosting.json','dist/.openai/hosting.json');
  await writeFile('dist/server/index.js',worker);
  
  await mkdir('dist/server/direct-care',{recursive:true});
@@ -90,19 +121,32 @@ index 3e26c4f..07cbd25 100644
   }
   form.addEventListener('submit',async e=>{
 diff --git a/drizzle/meta/_journal.json b/drizzle/meta/_journal.json
-index 8235311..b3ecc12 100644
+index 8235311..7171c95 100644
 --- a/drizzle/meta/_journal.json
 +++ b/drizzle/meta/_journal.json
-@@ -187,6 +187,8 @@
+@@ -187,6 +187,9 @@
      {"idx":26,"version":"6","when":1795934000000,"tag":"0027_guardian_device_pairing","breakpoints":true},
      {"idx":27,"version":"6","when":1795934000001,"tag":"0028_guardian_manual_pair","breakpoints":true},
      {"idx":28,"version":"6","when":1795953500000,"tag":"0029_nowon_long_chat_text","breakpoints":true},
 -    {"idx":29,"version":"6","when":1795957680000,"tag":"0030_reviewed_voice_text","breakpoints":true}
 +    {"idx":29,"version":"6","when":1795957680000,"tag":"0030_reviewed_voice_text","breakpoints":true},
 +    {"idx":30,"version":"6","when":1796626800000,"tag":"0031_tnk_rewards","breakpoints":true},
-+    {"idx":31,"version":"6","when":1796626800001,"tag":"0032_tnk_dashboard_test_receipts","breakpoints":true}
++    {"idx":31,"version":"6","when":1796626800001,"tag":"0032_tnk_dashboard_test_receipts","breakpoints":true},
++    {"idx":32,"version":"6","when":1796626800002,"tag":"0033_tnk_guardian_pilot","breakpoints":true}
    ]
  }
+diff --git a/guardian-welcome.mjs b/guardian-welcome.mjs
+index 406e745..7da5562 100644
+--- a/guardian-welcome.mjs
++++ b/guardian-welcome.mjs
+@@ -1,6 +1,6 @@
+ const query=new URLSearchParams(location.search);
+ const clinic=query.get('clinic'),key='dp-care:guest:v1:'+clinic,hex=/^[a-f0-9]{64}$/;
+-const requestedAction=['booking','news'].includes(query.get('action'))?query.get('action'):'';
++const requestedAction=['booking','news','tnk-pilot'].includes(query.get('action'))?query.get('action'):'';
+ let noticeVersion=0;
+ let welcomeDesktopChat=null;
+ const $=id=>document.getElementById(id),form=$('welcome-form'),state=$('welcome-status'),open=$('welcome-open'),profile=$('welcome-profile');
 diff --git a/guest-room-service.mjs b/guest-room-service.mjs
 index ab2b675..45c7b0b 100644
 --- a/guest-room-service.mjs
@@ -148,10 +192,10 @@ index 7ce283e..3023e32 100644
    return service.relayChat(chatRequest,clinic,room,side);
 diff --git a/tests/tnk-router-integration.test.mjs b/tests/tnk-router-integration.test.mjs
 new file mode 100644
-index 0000000..1c95f2e
+index 0000000..c475f8b
 --- /dev/null
 +++ b/tests/tnk-router-integration.test.mjs
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,129 @@
 +import {test} from 'node:test';
 +import assert from 'node:assert/strict';
 +import {createHash} from 'node:crypto';
@@ -167,11 +211,12 @@ index 0000000..1c95f2e
 +const token = 'a'.repeat(64), foreignToken = 'b'.repeat(64);
 +const scopeHash = (site, secret) => createHash('sha256').update('doctorpet-public-direct:v1:'+site+':'+secret).digest('hex');
 +
-+function fixture(t) {
++function fixture(t, bindings = {}) {
 +  const sqlite = new DatabaseSync(':memory:');
 +  t.after(()=>sqlite.close());
 +  sqlite.exec(readFileSync(new URL('../drizzle/0015_guest_room_store.sql',import.meta.url),'utf8'));
 +  sqlite.exec(readFileSync(new URL('../drizzle/0031_tnk_rewards.sql',import.meta.url),'utf8'));
++  sqlite.exec(readFileSync(new URL('../drizzle/0033_tnk_guardian_pilot.sql',import.meta.url),'utf8'));
 +  const insert = sqlite.prepare('INSERT INTO dp_guardian_guest_rooms VALUES (?,?,?,?,?,?,?,?,?,?,?)');
 +  for (const [id,site,owner,secret] of [[room,clinic,hospital,token],[foreignRoom,foreignClinic,foreignHospital,foreignToken]]) {
 +    insert.run(id,site,owner,scopeHash(site,secret),'합성 보호자','01000000000','합성 아이','cat',1,'e'.repeat(64),Date.now());
@@ -184,7 +229,7 @@ index 0000000..1c95f2e
 +      async all(){return{results:statement.all(...args)};},async run(){return{success:true,meta:{changes:statement.run(...args).changes}};}};
 +  },async batch(){throw new Error('Unconfigured integration must not write a TNK batch');}};
 +  let published = true;
-+  const route = buildCareRouter({db:DB,bindings:{DB},enabled:true,
++  const route = buildCareRouter({db:DB,bindings:{...bindings,DB},enabled:true,
 +    readApproval:async site=>{observations.approvals.push(site);return {
 +      clinic:site,hospitalId:site===clinic?hospital:foreignHospital,homepagePublished:published,
 +      ownerRoleReady:true,enabled:true,
@@ -196,6 +241,7 @@ index 0000000..1c95f2e
 +    const params = new URLSearchParams({clinic:options.clinic??clinic,room:options.room??room,side:options.side??'guardian'});
 +    if (options.extra) for (const [key,value] of options.extra) params.append(key,value);
 +    const headers = {};
++    if (options.pilot) headers['X-DrPet-TNK-Pilot'] = options.pilot;
 +    if (options.token !== null) headers.authorization = 'Bearer '+(options.token??token);
 +    if (options.origin !== null) headers.origin = options.origin??origin;
 +    const method = options.method??(endpoint==='launch'?'POST':'GET');
@@ -263,4 +309,19 @@ index 0000000..1c95f2e
 +  const response=await f.call();
 +  assert.equal(response.status,503);
 +  assert.deepEqual(await response.json(),{error:'CARE_NOT_OPEN'});
++});
++
++
++test('private header survives mounted guardian GET and POST, and only consented launch claims the room',async t=>{
++  const pilot = '3'.repeat(64);
++  const f = fixture(t,{DP_TNK_POLICY_VERSION:'tnk-web-20261207-v1',DP_TNK_APP_ID:'pilot-test',
++    DP_TNK_APP_KEY:'synthetic-example-key',DP_TNK_CALLBACK_SECRET:'4'.repeat(64),
++    DP_TNK_PILOT_TOKEN:pilot,DP_TNK_PILOT_UNTIL:String(Date.now()+60_000)});
++  const count = () => f.sqlite.prepare('SELECT count(1) AS n FROM dp_tnk_pilot_room').get().n;
++  assert.equal((await (await f.call('status')).json()).pilotAvailable,false);
++  const status=await (await f.call('status',{pilot})).json();
++  assert.equal(status.available,false); assert.equal(status.pilotAvailable,true); assert.equal(count(),0);
++  assert.equal((await f.call('launch',{pilot:'5'.repeat(64)})).status,403); assert.equal(count(),0);
++  const launch = await f.call('launch',{pilot});
++  assert.equal(launch.status,200); assert.equal((await launch.json()).mode,'TEST_PILOT'); assert.equal(count(),1);
 +});

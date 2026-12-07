@@ -5,6 +5,8 @@ export const TNK_POLICY_VERSION = 'tnk-web-20261207-v1';
 const ORIGIN = 'https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.site';
 const CALLBACK_PREFIX = '/api/rewards/tnk/callback/';
 const TEST_CALLBACK_PREFIX = '/api/rewards/tnk/callback-test/';
+const PILOT_HEADER = 'X-DrPet-TNK-Pilot';
+const PILOT_CAMPAIGN = 'Tnk Reward Test (Web)';
 const dashboardIdentity = 'dp_qa_tnk_dashboard';
 const previewIdentity = 'dp_00000000000000000000000000000000';
 const diagnosticIdentity = token => token === dashboardIdentity || token === previewIdentity;
@@ -55,6 +57,15 @@ function equalFixed(a, b) {
   return difference === 0;
 }
 
+function pilotInvitation(request, env, now) {
+  const supplied = request.headers.get(PILOT_HEADER);
+  const expected = env.DP_TNK_PILOT_TOKEN;
+  const until = Number(env.DP_TNK_PILOT_UNTIL);
+  return env.DP_TNK_MODE !== 'live' && env.DP_TNK_APPROVED !== 'on' && callbackConfigured(env)
+    && /^[0-9a-f]{64}$/.test(supplied || '') && /^[0-9a-f]{64}$/.test(expected || '') && equalFixed(supplied, expected)
+    && Number.isSafeInteger(until) && until > now && until - now <= 86400000;
+}
+
 async function readLimited(request, maxBytes = MAX_BODY_BYTES) {
   const declared = request.headers.get('content-length');
   if (declared && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) throw {status: 413};
@@ -89,19 +100,50 @@ function participantToken() {
   return diagnosticIdentity(token) ? participantToken() : token;
 }
 
-async function balanceFor(db, roomId) {
+async function balanceFor(db, roomId, pilot = false) {
   // Each stored amount is an exact decimal integer string. SQL SUM and Number
   // can overflow; page an immutable ledger snapshot and add with BigInt.
-  const head = await db.prepare('SELECT COALESCE(MAX(id),0) AS last_id FROM dp_tnk_point_ledger WHERE room_id=?').bind(roomId).first();
+  const ledger = pilot ? 'dp_tnk_pilot_points' : 'dp_tnk_point_ledger';
+  const head = await db.prepare('SELECT COALESCE(MAX(id),0) AS last_id FROM ' + ledger + ' WHERE room_id=?').bind(roomId).first();
   const last = head?.last_id || 0;
   let cursor = 0, balance = 0n;
   while (cursor < last) {
-    const page = await db.prepare('SELECT id,points FROM dp_tnk_point_ledger WHERE room_id=? AND id>? AND id<=? ORDER BY id LIMIT 500').bind(roomId, cursor, last).all();
+    const page = await db.prepare('SELECT id,points FROM ' + ledger + ' WHERE room_id=? AND id>? AND id<=? ORDER BY id LIMIT 500').bind(roomId, cursor, last).all();
     if (!page?.results?.length) break;
     for (const entry of page.results) balance += BigInt(entry.points);
     cursor = page.results.at(-1).id;
   }
   return balance.toString();
+}
+
+function offerwallResponse(appId, token, metadata) {
+  const launch = new URL('https://api3.tnkfactory.com/tnk/offerwall.web.main');
+  launch.searchParams.set('app_id', appId);
+  launch.searchParams.set('md_user_nm', token);
+  return json(200, {...metadata, url: launch.href, participantToken: token});
+}
+
+function pilotRoomMatches(row, scope, placement) {
+  return row && row.room_id === scope.roomId && row.hospital_id === scope.hospitalId
+    && row.clinic === scope.clinic && row.placement === placement;
+}
+
+async function claimPilot(db, scope, request, env) {
+  const now = Date.now();
+  if (!pilotInvitation(request, env, now)) return failure(403, 'PILOT_INVITATION_UNAVAILABLE');
+  const placement = placementKey(env.DP_TNK_APP_ID), token = participantToken();
+  // The one permitted slot is a database constraint. Simultaneous first
+  // launches cannot enroll two rooms, including across issued invitations.
+  await db.prepare(`INSERT INTO dp_tnk_pilot_room
+    (slot,placement,room_id,clinic,hospital_id,token,consent_at_ms)
+    SELECT 1,?,id,clinic,hospital_id,?,? FROM dp_guardian_guest_rooms
+    WHERE id=? AND clinic=? AND hospital_id=?
+    AND NOT EXISTS (SELECT 1 FROM dp_tnk_participants WHERE placement=? AND token=?)
+    ON CONFLICT(slot) DO NOTHING`)
+    .bind(placement, token, now, scope.roomId, scope.clinic, scope.hospitalId, placement, token).run();
+  const row = await db.prepare('SELECT placement,room_id,clinic,hospital_id,token FROM dp_tnk_pilot_room WHERE slot=1').first();
+  if (!pilotRoomMatches(row, scope, placement) || !tokenPattern.test(row.token)) return failure(403, 'PILOT_INVITATION_UNAVAILABLE');
+  return offerwallResponse(env.DP_TNK_APP_ID, row.token, {provider:'tnk', mode:'TEST_PILOT', status:'TEST_PILOT', cashWithdrawalEnabled:false});
 }
 
 export async function handleGuardianTnkRewards({request, db, env = {}, scope}) {
@@ -115,32 +157,42 @@ export async function handleGuardianTnkRewards({request, db, env = {}, scope}) {
   if (url.origin !== ORIGIN || origin && origin !== ORIGIN || launchRoute && origin !== ORIGIN
       || request.headers.get('sec-fetch-site') === 'cross-site') return failure(403, 'ORIGIN_DENIED');
   const ready = tnkReadiness(env);
+  const hasPilotHeader = request.headers.has(PILOT_HEADER);
+  const invited = hasPilotHeader && pilotInvitation(request, env, Date.now());
   // Turning off new ads must never hide earned points. Only launch is gated;
   // authenticated status continues reading the durable ledger while disabled.
-  if (!ready.available && launchRoute) return json(503, {...ready, ok: false});
+  if (launchRoute && hasPilotHeader && !invited) return failure(403, 'PILOT_INVITATION_UNAVAILABLE');
+  if (!ready.available && !invited && launchRoute) return json(503, {...ready, ok: false});
   try {
     if (typeof db?.prepare !== 'function' || typeof db?.batch !== 'function') return failure(503, 'STORAGE_UNAVAILABLE');
     const room = await db.prepare('SELECT id FROM dp_guardian_guest_rooms WHERE id=? AND clinic=? AND hospital_id=?').bind(scope.roomId, scope.clinic, scope.hospitalId).first();
     if (!room) return failure(403, 'GUARDIAN_REQUIRED');
-    if (statusRoute) return json(200, {...ready, balancePoints: await balanceFor(db, scope.roomId), balanceStatus: 'AVAILABLE'});
+    if (statusRoute) {
+      const [balancePoints, testBalancePoints] = await Promise.all([balanceFor(db, scope.roomId), balanceFor(db, scope.roomId, true)]);
+      let pilotAvailable = false;
+      if (invited) {
+        const row = await db.prepare('SELECT placement,room_id,clinic,hospital_id FROM dp_tnk_pilot_room WHERE slot=1').first();
+        pilotAvailable = !row || pilotRoomMatches(row, scope, placementKey(env.DP_TNK_APP_ID));
+      }
+      return json(200, {...ready, balancePoints, balanceStatus:'AVAILABLE', pilotAvailable, testBalancePoints});
+    }
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return failure(415, 'JSON_REQUIRED');
     let body;
     try { body = JSON.parse(await readLimited(request, 2048)); }
     catch (error) { return failure(error?.status === 413 ? 413 : 400, 'INVALID_REQUEST'); }
     if (!body || Array.isArray(body) || body.consent !== true || Object.keys(body).some(key => key !== 'consent')) return failure(400, 'CONSENT_REQUIRED');
+    if (invited) return await claimPilot(db, scope, request, env);
     const token = participantToken(), placement = placementKey(env.DP_TNK_APP_ID);
     await db.prepare(`INSERT INTO dp_tnk_participants
       (placement,token,room_id,clinic,hospital_id,policy_version,consent_at_ms,active)
       SELECT ?,?,id,clinic,hospital_id,?,?,1 FROM dp_guardian_guest_rooms WHERE id=? AND clinic=? AND hospital_id=?
+      AND NOT EXISTS (SELECT 1 FROM dp_tnk_pilot_room WHERE placement=? AND token=?)
       ON CONFLICT(placement,room_id) DO NOTHING`)
-      .bind(placement, token, TNK_POLICY_VERSION, Date.now(), scope.roomId, scope.clinic, scope.hospitalId).run();
+      .bind(placement, token, TNK_POLICY_VERSION, Date.now(), scope.roomId, scope.clinic, scope.hospitalId, placement, token).run();
     const participant = await db.prepare('SELECT token,clinic,hospital_id,policy_version,active FROM dp_tnk_participants WHERE placement=? AND room_id=?').bind(placement, scope.roomId).first();
     if (!participant || participant.active !== 1) return failure(403, 'PARTICIPATION_INACTIVE');
     if (participant.clinic !== scope.clinic || participant.hospital_id !== scope.hospitalId || participant.policy_version !== TNK_POLICY_VERSION || !tokenPattern.test(participant.token)) return failure(409, 'PARTICIPATION_CONFLICT');
-    const launch = new URL('https://api3.tnkfactory.com/tnk/offerwall.web.main');
-    launch.searchParams.set('app_id', env.DP_TNK_APP_ID);
-    launch.searchParams.set('md_user_nm', participant.token);
-    return json(200, {...ready, url: launch.href, participantToken: participant.token});
+    return offerwallResponse(env.DP_TNK_APP_ID, participant.token, ready);
   } catch { return failure(503, 'STORAGE_UNAVAILABLE'); }
 }
 
@@ -153,8 +205,8 @@ async function parsePostback(body, appKey, dashboardTest) {
     return values[0];
   };
   const token = field('md_user_nm', 256), sequence = field('seq_id', 50), check = field('md_chk', 32);
-  if (dashboardTest !== diagnosticIdentity(token)) throw {status: 403};
-  if ((!dashboardTest && !tokenPattern.test(token)) || !/^[\x21-\x7e]{1,50}$/.test(sequence) || !/^[0-9a-f]{32}$/i.test(check)) throw {status: 400};
+  if (!dashboardTest && diagnosticIdentity(token)) throw {status: 403};
+  if ((!diagnosticIdentity(token) && !tokenPattern.test(token)) || !/^[\x21-\x7e]{1,50}$/.test(sequence) || !/^[0-9a-f]{32}$/i.test(check)) throw {status: 400};
   // Cloudflare Workers supports MD5 in WebCrypto for legacy protocols.
   // https://developers.cloudflare.com/workers/runtime-apis/web-crypto/
   const expected = hex(await crypto.subtle.digest('MD5', encode(appKey + token + sequence)));
@@ -210,6 +262,27 @@ async function recordDashboardTest(db, placement, receipt) {
   return json(200, {ok: true, provider: 'tnk', status: 'TEST_RECEIVED', duplicate});
 }
 
+async function recordPilotPoints(db, placement, receipt) {
+  if (receipt.campaignName.trim().normalize('NFC') !== PILOT_CAMPAIGN) return failure(403, 'PILOT_CAMPAIGN_REQUIRED');
+  // This single row is the immutable test receipt and the test balance entry.
+  // Provider retries can arrive after the invitation for new launches expires.
+  const inserted = await db.prepare(`INSERT INTO dp_tnk_pilot_points
+    (placement,seq_id,room_id,points,campaign_id,payload_fingerprint,received_at_ms)
+    SELECT placement,?,room_id,?,?,?,? FROM dp_tnk_pilot_room WHERE slot=1 AND placement=? AND token=?
+    ON CONFLICT(placement,seq_id) DO NOTHING`)
+    .bind(receipt.sequence, receipt.points, receipt.campaign, receipt.fingerprint, Date.now(), placement, receipt.token).run();
+  if (inserted?.success !== true) return failure(503, 'STORAGE_UNAVAILABLE');
+  const duplicate = inserted.meta?.changes === 0;
+  if (duplicate) {
+    const existing = await db.prepare(`SELECT p.payload_fingerprint FROM dp_tnk_pilot_points p
+      JOIN dp_tnk_pilot_room r ON r.placement=p.placement AND r.room_id=p.room_id
+      WHERE p.placement=? AND p.seq_id=? AND r.token=?`).bind(placement, receipt.sequence, receipt.token).first();
+    if (!existing) return failure(403, 'PILOT_PARTICIPANT_REQUIRED');
+    if (existing.payload_fingerprint !== receipt.fingerprint) return failure(409, 'TRANSACTION_CONFLICT');
+  }
+  return json(200, {ok:true, provider:'tnk', status:'PILOT_TEST_CREDITED', duplicate});
+}
+
 export async function handleTnkCallback(request, env = {}) {
   const url = new URL(request.url);
   const dashboardTest = url.pathname.startsWith(TEST_CALLBACK_PREFIX);
@@ -227,7 +300,10 @@ export async function handleTnkCallback(request, env = {}) {
   catch (error) { return failure([400,403,413].includes(error?.status) ? error.status : 503, 'CALLBACK_NOT_ACCEPTED'); }
   const db = env.DB, placement = placementKey(env.DP_TNK_APP_ID);
   try {
-    if (dashboardTest) return await recordDashboardTest(db, placement, receipt);
+    if (dashboardTest) {
+      if (diagnosticIdentity(receipt.token)) return await recordDashboardTest(db, placement, receipt);
+      return await recordPilotPoints(db, placement, receipt);
+    }
     // D1 batch is transactional. A failure rolls back receipt, points and source
     // attribution together. No cash allocation is authorized by this batch.
     const result = await db.batch([

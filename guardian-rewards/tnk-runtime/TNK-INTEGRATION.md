@@ -10,7 +10,8 @@
 | 보호자 잔액 | `GET /api/direct-care/chat/rewards/status?clinic=…&room=…&side=guardian` |
 | 광고 참여 진입 | `POST /api/direct-care/chat/rewards/launch?clinic=…&room=…&side=guardian`, JSON `{"consent":true}` |
 | TNK 통지 수신 | `POST /api/rewards/tnk/callback/<별도 무작위 비밀값>` |
-| TNK 관리자 진단 통지 | `POST /api/rewards/tnk/callback-test/<같은 비밀값>` |
+| 관리자 진단 및 비공개 시험 통지 | `POST /api/rewards/tnk/callback-test/<같은 비밀값>` |
+| 모바일 시험 시작 화면 | `GET /care/tnk-test/`, 초대를 받은 브라우저에서 열기 |
 
 기존 `buildCareRouter`와 `createGuestRoomService`에서 보호자 Bearer, 병원 공개 상태, 병원 ID, 방 ID, 토큰 해시를 확인한다. 브라우저가 보낸 병원·회원 식별값을 권한으로 신뢰하지 않는다. 정상 보호자에게만 포인트 메뉴를 설치하고 세션 실패 시 광고 URL과 동의를 지운다. 무료 건강관리실 이용은 광고 참여와 관계없다.
 
@@ -26,6 +27,8 @@
 | `DP_TNK_POLICY_VERSION` | `tnk-web-20261207-v1` |
 | `DP_TNK_APPROVED` | 실제 매체 및 포인트 설정 확인 후 `on` |
 | `DP_TNK_MODE` | 실제 개통 검증 시 `live`, 미설정/다른 값이면 신규 진입 중지 |
+| `DP_TNK_PILOT_TOKEN` | 비공개 모바일 시험용 32바이트 난수의 소문자 64자리 hex, 서버 secret |
+| `DP_TNK_PILOT_UNTIL` | 비공개 시험 초대의 만료 시각, Unix epoch 밀리초 |
 | `DB` | 기존 D1 binding |
 
 App Key와 콜백 비밀값은 Sites 환경 비밀값으로만 설정한다. 콜백의 전체 URL은 TNK 대시보드의 포인트 자체 관리 URL에만 등록한다. 공개 상태 응답, 프론트 번들, GitHub, 문서 또는 애플리케이션 로그에 포함하지 않는다. 인프라 접근 로그에 URL이 남는 경우 로그 접근도 제한해야 한다.
@@ -44,12 +47,24 @@ TNK 매체 관리자에서 테스트용 콜백 URL과 테스트용 회원 ID를 
 
 1. Worker에 발급된 매체 App ID·App Key, 별도 콜백 비밀값, 정책 버전, `DB`를 설정한다. 신규 광고 송출 스위치와 무관하게 진단 통지를 받을 수 있다.
 2. 점검용 URL의 경로를 `/api/rewards/tnk/callback-test/<비밀값>`으로 설정하고, 테스트 회원 ID에는 `dp_qa_tnk_dashboard`를 입력한다. 35자 회원 ID 형식이 필요한 경우 닥터펫의 두 번째 진단 ID인 `dp_00000000000000000000000000000000`을 사용한다. 두 값은 닥터펫에서 예약한 ID이며, TNK 가이드는 `md_user_nm`을 매체가 지정하는 최대 256자의 사용자 ID로 정의한다.
-3. TNK 관리자에서 테스트를 실행한다. 정상 수신의 HTTP 응답은 `200`, 본문의 `status`는 `TEST_RECEIVED`다. 닥터펫은 `dp_tnk_dashboard_test_receipts`에 매체, 거래 ID, 요청 지문, 수신 시각을 기록한다. 같은 통지의 재시도에는 `duplicate: true`를 반환한다. 같은 거래의 내용이 다르면 `409`, 진단용으로 지정하지 않은 ID에는 `403`을 반환한다.
+3. TNK 관리자에서 테스트를 실행한다. 두 예약 ID의 정상 수신 응답은 HTTP 200이고 본문의 `status`는 `TEST_RECEIVED`다. 닥터펫은 `dp_tnk_dashboard_test_receipts`에 매체, 거래 ID, 요청 지문, 수신 시각을 기록한다. 같은 통지의 재시도에는 `duplicate: true`를 반환한다. 같은 거래의 내용이 다르면 HTTP 409를 반환한다.
 4. TNK 관리자 처리 결과와 D1 진단 수신 건을 대조한다. 관리자 화면이 자체 관리 URL 하나만 지원하면 진단이 끝난 뒤 실제 적립 URL `/api/rewards/tnk/callback/<비밀값>`으로 복구한 것을 확인하고 이용자 광고를 연다. 실제 적립 경로는 두 진단 ID를 거부한다.
 
-2026-12-07 TNK 대시보드가 실제 전송한 진단 요청이 v261에 도착했다. 요청에는 `pay_amt=1.0`과 `pay_cnt=1`이 있었고 `actn_id`는 생략됐다. v261은 정수 문자열 금액과 광고 행동 코드가 모두 있어야 요청을 처리했으므로 HTTP 400을 반환했다. 이 시도의 보호자 포인트 적립은 0건이다. 진단 결과는 수정 버전에 같은 대시보드 테스트를 실행해 받은 HTTP 응답과 D1 진단 수신 건으로 확인한다.
+2026-12-07 TNK 대시보드가 전송한 첫 진단 요청에는 `pay_amt=1.0`과 `pay_cnt=1`이 있었고 `actn_id`는 생략됐다. v261은 HTTP 400을 반환했다. v262에서 재실행한 관리자 테스트는 한국 시각 16시 08분에 HTTP 200과 `TEST_RECEIVED`를 반환했다. TNK 화면에 `SUCCESS`가 표시됐고 D1에서 같은 거래 ID와 요청 지문을 확인했다. 전송된 진단 포인트는 1점이고, 보호자 적립 건수는 0건이다.
 
-관리자 테스트는 광고 조회·완료·회원 적립과 별도로 기록한다. 테스트 경로의 수신은 `0032_tnk_dashboard_test_receipts.sql`이 추가한 전용 테이블에만 저장한다. 운영 송출 검증은 승인된 매체에서 광고가 실제로 표시되는지 확인하고, TNK가 허용한 캠페인의 완료 통지 및 보호자 포인트 기록을 대조한다.
+두 예약 ID의 진단 수신은 `0032_tnk_dashboard_test_receipts.sql`이 추가한 전용 테이블에 저장한다.
+
+### 테스트 매체와 모바일 광고
+
+2026-12-07 TNK 대시보드에서 닥터펫 매체의 `TEST` 상태와 광고비 100원당 35포인트 환산 설정의 저장을 확인했다. 테스트 목록에는 공식 광고 `(7) Tnk Reward Test (Web)`과 보상 문구 `참여하면 100 포인트`가 표시됐다. 35포인트는 환산 설정이고 100포인트는 이 광고에 표시된 참여 보상이다.
+
+일반 데스크톱 브라우저에서 오퍼월을 직접 열었을 때 TNK는 모바일 접속을 요구하는 오류 `#13`을 반환했다. 실제 휴대폰에서 이 광고를 열고 참여가 완료되면, TNK 통지의 거래 ID·포인트와 같은 보호자의 원장을 대조한다. 대조 전에는 모바일 광고 노출, 참여 완료, 보호자 적립을 확인 대기로 기록한다.
+
+비공개 시험 동안 일반 광고를 닫고 TNK 대시보드의 포인트 자체 관리 URL을 시험 수신 경로로 유지한다. 초대의 잔여 유효시간은 최대 24시간이다. 초대를 가진 보호자가 자신의 방에서 동의하고 광고 열기를 실행하면 첫 번째 방 하나가 시험에 등록된다. 방과 병원은 기존 보호자 인증으로 확인한다. 이 시험 요청의 포인트는 동일 시험 수신 경로에서 등록된 참여 토큰과 정확한 광고명 `Tnk Reward Test (Web)`을 확인한 뒤 기록한다.
+
+컴퓨터에서 받은 초대를 휴대폰으로 옮길 때는 시작 화면의 ‘휴대폰으로 열기’를 사용한다. 브라우저가 직접 만든 QR 코드를 보호자 건강관리실을 이용하는 휴대폰으로 스캔한다. 휴대폰에서 기존 방을 열고 동의를 확인한다.
+
+`0033_tnk_guardian_pilot.sql`의 `dp_tnk_pilot_room`은 선택된 방을, `dp_tnk_pilot_points`는 테스트 거래별 포인트를 저장한다. 보호자 상태 응답에서 `testBalancePoints`는 테스트 누계이고 `balancePoints`는 일반 적립 누계다. 같은 테스트 거래를 다시 수신해도 포인트는 한 번만 기록한다. 시험 거래는 병원 정산 원장에 기록하지 않는다.
 
 ## 저장 및 적립 의미
 
@@ -75,7 +90,7 @@ TNK 매체 관리자에서 테스트용 콜백 URL과 테스트용 회원 ID를 
 
 ## 검증 범위
 
-`node --test tests/tnk-rewards.test.mjs tests/guardian-rewards-ui.test.mjs tests/tnk-router-integration.test.mjs`가 핵심 검사다. 실제 Node SQLite로 트랜잭션과 롤백, 동시 재전송, 타 보호자 차단, 잘못된 출처·동의·금액·크기, 미설정 상태를 실행한다. Cloudflare가 제공하는 MD5 WebCrypto만 Node에서 테스트용으로 대응한다. 이 검사는 실제 TNK 광고 송출이나 운영 사용자 참여의 증거가 아니다.
+`node --test tests/tnk-rewards.test.mjs tests/guardian-rewards-ui.test.mjs tests/tnk-router-integration.test.mjs tests/tnk-mobile-pilot.test.mjs`가 핵심 검사다. Node SQLite로 트랜잭션과 롤백, 동시 재전송, 타 보호자 차단, 잘못된 출처·동의·금액·크기, 미설정 상태, 시험 방 선점과 테스트 포인트 기록을 검사한다. Cloudflare가 제공하는 MD5 WebCrypto는 Node에서 테스트용으로 대응한다. 실제 모바일 광고 참여와 적립 확인은 위 개통 검증 절차를 따른다.
 
 ## 공식 근거
 
