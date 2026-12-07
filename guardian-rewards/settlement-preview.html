@@ -4,7 +4,7 @@
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101525;color:#f5f7ff}*{box-sizing:border-box}body{margin:0}main{max-width:860px;margin:auto;padding:24px 16px}a{color:#b9b5ff}h1{font-size:clamp(25px,5vw,34px)}section{background:#1a2236;border:1px solid #35415d;border-radius:16px;margin:16px 0;padding:18px}p{color:#c5cce1;line-height:1.6}.notice{color:#ffdc9f}label{display:grid;gap:6px;margin:12px 0}input,select,button{font:inherit;padding:11px;border-radius:10px;border:1px solid #64749a;color:#fff;background:#111a2c}button{cursor:pointer;background:#5145bd}button.secondary{background:#25304a}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #b9b5ff;outline-offset:2px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}.metric{background:#111a2c;border-radius:10px;padding:14px;overflow-wrap:anywhere}.metric strong{display:block;font-size:24px;margin-top:6px}.actions{display:flex;flex-wrap:wrap;gap:10px}#status{min-height:2em;overflow-wrap:anywhere}
 </style></head><body><main>
 <a href="./simulator.html">← 수익 시뮬레이션</a>
-<h1>광고 정산 통합 검증실</h1><p class="notice">개발 시안 · 실제 광고, 포인트 지급, 결제, 정산 모두 OFF</p>
+<h1>광고 정산 통합 검증실 · 2자 비교</h1><p><a href="./referral-preview.html">최신 병원·추천 포함 검증실</a></p><p class="notice">개발 시안 · 실제 광고, 포인트 지급, 결제, 정산 모두 OFF</p>
 <p>실제 키, 회원 정보, 광고 콜백을 입력하지 마세요. 모든 거래는 메모리에서만 계산하며 새로고침하면 초기화됩니다.</p>
 <section><h2>테스트 거래</h2><form id="form" autocomplete="off"><div class="grid">
 <label>광고사<select id="provider"></select></label>
@@ -12,5 +12,5 @@
 <label>광고사 수수료 차감 후 정산금 (원)<input id="won" type="number" min="1" max="1000000" step="1" value="70" required></label>
 </div><p>닥터펫 50%, 보호자 50% · 홀수 원 차액은 보호자에게 배분합니다.</p><div class="actions"><button type="submit">테스트 완료 처리</button><button type="button" class="secondary" id="reverse">동일 거래 취소</button><button type="button" class="secondary" id="next">새 가상 거래</button><button type="button" class="secondary" id="reset">테스트 초기화</button></div></form><p id="status" role="status" aria-live="polite">가상 광고 완료를 입력하세요.</p></section>
 <section><h2>테스트 누적 정산</h2><div class="grid" id="metrics" aria-live="polite"></div></section>
-<section><h2>실제 연동 전 필수 확인</h2><p>6개 광고사별 웹 매체 승인, 공식 콜백 규격과 서명 검증, 서버 비밀키 저장, 정산 및 취소 조건 확인, DB 거래 고유키와 원자적 적립 검증이 필요합니다. 이 화면은 실제 연동을 수행하지 않습니다.</p></section>
+<section><h2>실제 연동 전 필수 확인</h2><p>8개 광고사별 웹 매체 승인, 공식 콜백 규격과 서명 검증, 서버 비밀키 저장, 정산 및 취소 조건 확인, DB 거래 고유키와 원자적 적립 검증이 필요합니다. 이 화면은 실제 연동을 수행하지 않습니다.</p></section>
 </main><script type="module" src="./settlement-preview.mjs"></script></body></html>

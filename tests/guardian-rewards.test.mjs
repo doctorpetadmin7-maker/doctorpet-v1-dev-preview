@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { PROVIDERS, LIVE_REWARDS_ENABLED, providerStatus, renderGuardianRewardPreview } from '../shared/guardian-rewards.mjs';
-assert.equal(PROVIDERS.length,6);
-assert.equal(new Set(PROVIDERS.map(p=>p.id)).size,6);
+assert.equal(PROVIDERS.length,8);
+assert.equal(new Set(PROVIDERS.map(p=>p.id)).size,8);
 assert.equal(LIVE_REWARDS_ENABLED,false);
 const html=renderGuardianRewardPreview();
 for (const p of PROVIDERS) {

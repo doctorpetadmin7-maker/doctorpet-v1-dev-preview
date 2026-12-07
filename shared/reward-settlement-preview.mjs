@@ -1,7 +1,8 @@
 // Development-only settlement simulator. No provider calls, credits, payouts, secrets, or persistent ledger.
 // Pass NET publisher settlement, not gross advertiser spend. Default 50/50; odd won goes to guardian.
 // Real integration must authenticate callbacks on server, resolve a verified participant, and use durable unique keys and atomic DB transactions. Full reversals only in this prototype.
-export const PROVIDERS=Object.freeze(["buzzvil","tnk","adison","adpopcorn","pincrux","apppang"]);
+import {PROVIDERS as CATALOG} from "./guardian-rewards.mjs";
+export const PROVIDERS=Object.freeze(CATALOG.map(p=>p.id));
 export const LIVE_SETTLEMENT_ENABLED=false;
 export function splitNetWon(netWon,platformBps=5000) {
   if(!Number.isSafeInteger(netWon)||netWon<=0) throw new RangeError("netWon must be a positive integer");
