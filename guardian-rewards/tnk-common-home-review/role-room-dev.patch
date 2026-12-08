@@ -1,0 +1,9 @@
+--- a/dist/operating-rooms/rooms-ui.mjs
++++ b/dist/operating-rooms/rooms-ui.mjs
+@@ -1 +1,2 @@
++import {renderTnkHomeBridge} from './tnk-home-bridge.mjs';
+ import {nextHomeEvent,showHomeCalendar} from './home-calendar-card.mjs?v=10';
+@@ -255,2 +256,3 @@
+  if(kind==='vet')applyVetR1(host,{room});
++ if(roomPage==='home'&&client.signedIn===true&&(kind!=='hospital'||room.isOwner===true))renderTnkHomeBridge(host.querySelector('.dp-main'),{role:kind,page:roomPage,signedIn:true});
+  polishRoomHeader(host,room);
