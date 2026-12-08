@@ -1,0 +1,92 @@
+--- a/representative-tnk.mjs
++++ b/representative-tnk.mjs
+@@ -4,9 +4,20 @@
+   status, headers: {'cache-control': 'private, no-store'}
+ });
+ 
++// Provider signature does not bind campaign or points. Enable only after matching
++// an independently confirmed TEST-only campaign and its exact published award.
++function representativeTrialGate(env, media) {
++  const campaign = env.DP_TNK_REP_TEST_CAMPAIGN;
++  const points = env.DP_TNK_REP_TEST_POINTS;
++  if (env.DP_TNK_REP_TEST_ENABLED !== 'on' || env.DP_TNK_APPROVED !== 'off' ||
++      media?.mode !== 'test' || typeof campaign !== 'string' || !/^[1-9][0-9]{0,18}$/.test(campaign) ||
++      typeof points !== 'string' || !/^[1-9][0-9]{0,15}$/.test(points) || !Number.isSafeInteger(Number(points))) return null;
++  return {campaign, points:Number(points)};
++}
++
+ export async function representativeAction(request, env, media) {
+   const person = env.DP_TNK_REP_TEST_PERSON_ID;
+-  if (!uuid.test(person || '') || !media || !env.DB) return reply(503, 'TEST_NOT_CONFIGURED');
++  if (!uuid.test(person || '') || !representativeTrialGate(env, media) || !env.DB) return reply(503, 'TEST_NOT_CONFIGURED');
+   if (new URL(request.url).search || request.headers.has('cookie')) return reply(403, 'DENIED');
+   const auth = request.headers.get('authorization');
+   if (!/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(auth || '') || auth.length > 13000) return reply(401, 'SIGN_IN');
+@@ -40,9 +51,11 @@
+   return reply(200,'REP_TEST_LAUNCH',{url:url.href});
+ }
+ 
+-export async function recordRepresentativeAward(db, media, person, notice) {
+-  if (!uuid.test(person || '') || !db || !notice.verified || !notice.representative ||
+-      notice.diagnostic || !Number.isSafeInteger(notice.points) || notice.points < 1) return 403;
++export async function recordRepresentativeAward(env, media, notice) {
++  const {DB:db,DP_TNK_REP_TEST_PERSON_ID:person}=env;
++  const approved=representativeTrialGate(env, media);
++  if (!uuid.test(person || '') || !db || !approved || notice?.verified !== true || notice.representative !== true ||
++      notice.diagnostic !== false || notice.campaign !== approved.campaign || notice.points !== approved.points) return 403;
+   const update = await db.prepare('UPDATE dp_tnk_rep_test SET points=?, sequence_hash=?, fingerprint=?, campaign=?, received_at_ms=? WHERE placement=? AND person=? AND subject=? AND points IS NULL')
+     .bind(notice.points, notice.transactionId, notice.fingerprint, notice.campaign, Date.now(), media.dbKey, person, notice.subject).run();
+   if (update.success !== true) return 503;
+--- a/tests/representative-tnk.test.mjs
++++ b/tests/representative-tnk.test.mjs
+@@ -5,7 +5,7 @@
+ import {readFileSync} from 'node:fs';
+ import {handleOwnerTnkTest} from '../owner-tnk-runtime.mjs';
+ 
+-test('representative-only test credits the vendor award once without a room or preset campaign', async t => {
++test('representative-only test credits the vendor award once without a room; only for an approved test campaign', async t => {
+   const database = new DatabaseSync(':memory:');
+   t.after(()=>database.close());
+   database.exec(readFileSync(new URL('../drizzle/0036_tnk_rep_test.sql',import.meta.url),'utf8'));
+@@ -13,7 +13,7 @@
+     first:()=>stmt.get(...values),run:()=>({success:true,meta:stmt.run(...values)})
+   };}};}};
+   const hex=()=>randomBytes(32).toString('hex');
+-  const env={DB,DP_TNK_OWNER_TEST_MODE:'test',DP_TNK_REP_TEST_PERSON_ID:randomUUID(),
++  const env={DB,DP_TNK_APPROVED:'off',DP_TNK_REP_TEST_ENABLED:'on',DP_TNK_REP_TEST_CAMPAIGN:'77',DP_TNK_REP_TEST_POINTS:'37',DP_TNK_OWNER_TEST_MODE:'test',DP_TNK_REP_TEST_PERSON_ID:randomUUID(),
+     DP_TNK_OWNER_TEST_APP_ID:randomUUID(),DP_TNK_APP_ID:randomUUID(),DP_TNK_OWNER_TEST_APP_KEY:hex(),
+     DP_TNK_APP_KEY:hex(),DP_TNK_OWNER_TEST_CALLBACK_SECRET:hex(),DP_TNK_CALLBACK_SECRET:hex()};
+   let person=randomUUID();
+@@ -29,12 +29,19 @@
+   const digest=crypto.subtle.digest.bind(crypto.subtle);
+   t.mock.method(crypto.subtle,'digest',(alg,data)=>alg==='MD5' ? Promise.resolve(Uint8Array.from(createHash('md5').update(data).digest()).buffer) : digest(alg,data));
+   const seq=randomUUID();
+-  const notify=(points)=>handleOwnerTnkTest(new Request(origin+'/internal/tnk-owner-test/'+env.DP_TNK_OWNER_TEST_CALLBACK_SECRET,
+-    {method:'POST',body:new URLSearchParams({md_user_nm:subject,seq_id:seq,pay_pnt:points,pay_amt:'10',app_id:'77',
+-    app_nm:'시험 참여',actn_id:'1',pay_dt:'1',md_chk:createHash('md5').update(env.DP_TNK_OWNER_TEST_APP_KEY+subject+seq).digest('hex')})}),env);
++  const notify=(points,campaign='77',name='시험 참여')=>handleOwnerTnkTest(new Request(origin+'/internal/tnk-owner-test/'+env.DP_TNK_OWNER_TEST_CALLBACK_SECRET,
++    {method:'POST',body:new URLSearchParams({md_user_nm:subject,seq_id:seq,pay_pnt:points,pay_amt:'10.00',app_id:campaign,
++    app_nm:name,actn_id:'1',pay_dt:'1',md_chk:createHash('md5').update(env.DP_TNK_OWNER_TEST_APP_KEY+subject+seq).digest('hex')})}),env);
++  assert.equal((await notify('36')).status,403);
++  assert.equal((await notify('37','78')).status,403);
+   assert.equal((await notify('37')).status,200);
+   assert.equal((await notify('37')).status,200);
+-  assert.equal((await notify('74')).status,409);
++  assert.equal((await notify('74')).status,403);
++  assert.equal((await notify('37','77','changed')).status,409);
++  env.DP_TNK_REP_TEST_ENABLED='off';
++  assert.equal((await notify('37')).status,403);
++  assert.equal((await request('status')).status,503);
++  env.DP_TNK_REP_TEST_ENABLED='on';
+   for(let i=0;i<2;i++) assert.deepEqual(await (await request('status')).json(),{state:'REP_TEST_STATUS',records:1,points:37,canLaunch:false});
+   assert.equal((await request('launch')).status,409);
+   person=randomUUID();
+--- a/owner-tnk-runtime.mjs
++++ b/owner-tnk-runtime.mjs
+@@ -189,5 +189,5 @@ async function receive(request, env) {
+   if (notice.diagnostic === true) return text(200,'OWNER_TEST_CALLBACK_RECEIVED');
+   if (notice.representative) {
+-    const status = await recordRepresentativeAward(env.DB, media, env.DP_TNK_REP_TEST_PERSON_ID, notice);
++    const status = await recordRepresentativeAward(env, media, notice);
+     return text(status, status === 200 ? 'OK' : 'NOT_ACCEPTED');
+   }
