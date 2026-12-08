@@ -24,3 +24,11 @@
 예를 들어 테스트 수신처 쿼리는 `sid=[SEQ_ID]&ud=[USER_DATA]&p=[PRICE]&r=[REWARD]&ai=[AD_ID]`처럼 구성합니다. 포털에 입력할 때 치환값의 대괄호를 유지합니다. NAS는 HTTP 200 응답을 받으면 해당 콜백 전달을 종료하며, 다른 응답을 받으면 최대 5번 재시도합니다. 실제 수신기로 연결할 때는 이벤트를 영속적으로 기록한 뒤 응답하도록 합니다.
 
 테스트 명령은 저장소 루트에서 `node --test guardian-rewards/appang-runtime/appang-web.test.mjs`입니다. [공식 NAS WEB 연동 가이드](https://github.com/mafin-global/nas-web-offerwall)
+
+## DEV 실행 경로 연결 개발본
+
+`createAppangDevLaunchHandler()`는 기본적으로 닫혀 있습니다. DEV 전용 HTTPS origin, 발급된 32자리 키, 승인한 시험 사용자 1명의 서버 측 식별자, 검증된 세션 조회, 활성·동의된 시험 등록 조회를 준비한 뒤 DEV 호스트에서만 연결합니다. 동일 origin의 POST만 받으며 사용자가 요청에 넣은 식별자는 신뢰하지 않습니다. 성공하면 기존 생성기로 공식 웹 오퍼월 `tm=1`에 이동합니다. 응답·리다이렉트 URL과 광고 키는 로그에 남기지 않습니다. 운영 라우팅 및 실제 적립·지급은 연결하지 않습니다.
+
+```sh
+node --test guardian-rewards/appang-runtime/appang-dev-launch.test.mjs
+```
