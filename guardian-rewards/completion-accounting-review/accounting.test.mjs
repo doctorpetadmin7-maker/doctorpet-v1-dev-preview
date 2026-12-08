@@ -62,3 +62,35 @@ test('own-room frontend contract: role and actor verified, accounting access sep
   const view=await s.status(entry());assert.equal(view.headers['cache-control'],'private, no-store');
   assert.equal(JSON.stringify(view).includes('tx1'),false);assert.equal(view.body.payoutEnabled,false);
 });
+
+test('hospital direct and verified linked guardian counts differ and stay isolated across clinics',async()=>{
+  const h2={...h,actorId:'other-owner',roomId:'other-clinic'};
+  const g2={...g,actorId:'other-guardian',roomId:'other-guardian-room'};
+  const plans=new Map([
+    [h.actorId,{...base,id:'owner-plan',visiblePoints:100}],
+    [g.actorId,base],
+    [another.actorId,{...base,id:'linked-no-split',splitEnabled:false,visiblePoints:200}],
+    [g2.actorId,{...base,id:'other-plan',hospitalRoomId:h2.roomId}],
+  ]);
+  const s=model({authorizeAccounting:async()=>true,resolveAwardPolicy:async({scope})=>plans.get(scope.actorId)});
+  for(const [a,transactionId] of [[h,'direct'],[g,'linked'],[another,'linked-no-split'],[g2,'other']]){
+    await s.prepare(entry(a)); const plan=plans.get(a.actorId);
+    assert.equal(await done(s,award({scope:a,transactionId,planId:plan.id,promisedPoints:plan.visiblePoints})),'DEV_RECORDED');
+  }
+  assert.deepEqual((await s.status(entry(h))).body,{state:'DEV_ONLY',role:'hospital',completions:1,
+    payoutEnabled:false,ownerDirectCompletions:1,linkedGuardianCompletions:2,hospitalPoints:'10000',directReferralPoints:'0'});
+  const other=(await s.status(entry(h2))).body;
+  assert.equal(other.ownerDirectCompletions,0);
+  assert.equal(other.linkedGuardianCompletions,1);
+  assert.equal(other.hospitalPoints,'10000');
+  assert.equal((await s.status({...entry(h2),roomId:h.roomId})).status,403);
+});
+test('vet and enterprise get their own completion count only, no allocations',async()=>{
+  const s=model({authorizeAccounting:async()=>true,resolveAwardPolicy:async({scope})=>({...base,id:scope.role,visiblePoints:100})});
+  for(const role of ['vet','enterprise']){
+    const actor={...g,actorId:role,role,roomId:role+'-room'};
+    await s.prepare(entry(actor));
+    assert.equal(await done(s,award({planId:role,scope:actor,transactionId:role+'-tx',promisedPoints:100})),'DEV_RECORDED');
+    assert.deepEqual((await s.status(entry(actor))).body,{state:'DEV_ONLY',role,completions:1,payoutEnabled:false});
+  }
+});

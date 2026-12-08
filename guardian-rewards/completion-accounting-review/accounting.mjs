@@ -30,8 +30,9 @@ export function createAccountingReview({mode,enabled=false,authenticate,authoriz
     if(![p?.id,p?.provider,p?.placement].every(id)||p.approved!==true||plans.has(p.id))return {state:'NOT_READY'};
     const expected=points(p.visiblePoints);
     let guardian=null,hospital=null,referral=null;
+    const linkedHospitalRoomId=ownScope.role==='guardian'&&p.hospitalVerified===true&&id(p.hospitalRoomId)?p.hospitalRoomId:null;
     if(ownScope.role==='guardian'&&p.splitEnabled===true){
-      if(!id(p.hospitalRoomId)||p.hospitalVerified!==true)return {state:'NOT_READY'};
+      if(!linkedHospitalRoomId)return {state:'NOT_READY'};
       const q=quotePointSplit({guardianIntendedPool:p.grossGuardianPoints,hospitalBasisPoints:p.hospitalBps,
         guardianPlannedPoints:p.plannedGuardianPoints,tnkVisiblePoints:expected});
       if(!q.ready)return {state:q.status};
@@ -48,7 +49,7 @@ export function createAccountingReview({mode,enabled=false,authenticate,authoriz
         !safePoints(f.basisPointsAmount)) return {state:'REFERRAL_NOT_READY'};
       referral=Object.freeze({roomId:f.referrerRoomId,points:points(f.basisPointsAmount)*BigInt(f.bps)/10000n});
     }
-    const plan=Object.freeze({id:p.id,scope:snapshotScope(ownScope),provider:p.provider,placement:p.placement,expected,guardian,hospital,referral});
+    const plan=Object.freeze({id:p.id,scope:snapshotScope(ownScope),provider:p.provider,placement:p.placement,expected,guardian,hospital,referral,linkedHospitalRoomId});
     plans.set(plan.id,plan);
     return {state:'DEV_PREPARED',planId:plan.id,promisedPoints:String(expected)};
   }
@@ -61,7 +62,7 @@ export function createAccountingReview({mode,enabled=false,authenticate,authoriz
     if(!plan||plan.provider!==e.provider||plan.placement!==e.placement||!same(plan.scope,e.scope)||points(e.promisedPoints)!==plan.expected)return 'REJECTED';
     const dedup=key(plan.provider,plan.placement,e.transactionId);
     const row=Object.freeze({planId:plan.id,provider:plan.provider,placement:plan.placement,transactionId:e.transactionId,
-      promisedPoints:plan.expected,scope:plan.scope,guardian:plan.guardian,hospital:plan.hospital});
+      promisedPoints:plan.expected,scope:plan.scope,guardian:plan.guardian,hospital:plan.hospital,linkedHospitalRoomId:plan.linkedHospitalRoomId});
     const old=staged.get(dedup);
     if(old)return eq(old,row)?'DUPLICATE':'CONFLICT';
     if([...staged.values()].some(x=>x.planId===plan.id))return 'CONFLICT';
@@ -79,7 +80,9 @@ export function createAccountingReview({mode,enabled=false,authenticate,authoriz
       const view={state:enabled?'DEV_ONLY':'OFF',role:scope.role,completions:ownRows.length,
         payoutEnabled:false};
       if(scope.role==='guardian')view.guardianPoints=ownRows.reduce((n,r)=>n+(r.guardian??0n),0n).toString();
+      if(scope.role==='hospital')view.ownerDirectCompletions=view.completions;
       if(scope.role==='hospital'&&await authorizeAccounting({scope:snapshotScope(scope)})===true){
+        view.linkedGuardianCompletions=rows.filter(r=>r.linkedHospitalRoomId===scope.roomId).length;
         view.hospitalPoints=rows.filter(r=>r.hospital?.roomId===scope.roomId).reduce((n,r)=>n+r.hospital.points,0n).toString();
         view.directReferralPoints=[...referrals.values()].filter(r=>r.roomId===scope.roomId).reduce((n,r)=>n+r.points,0n).toString();
       }
