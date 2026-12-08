@@ -45,6 +45,9 @@ export function mountTnkRewardHome(container, options) {
   if(view.entryHref)entry.setAttribute('href',view.entryHref);
   else { entry.type='button'; entry.disabled=true; }
   add('p',view.note);
-  if(current)current.replaceWith(section); else container.appendChild(section);
+  if(current)current.replaceWith(section);
+  else if(options?.after && container.contains(options.after)) options.after.after(section);
+  else if(typeof container.prepend==='function') container.prepend(section);
+  else container.appendChild(section);
   return true;
 }
