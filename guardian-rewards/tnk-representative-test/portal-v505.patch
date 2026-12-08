@@ -1,0 +1,98 @@
+diff --git a/dist/admin/tnk-test/index.html b/dist/admin/tnk-test/index.html
+new file mode 100644
+index 0000000..6c6b1c4
+--- /dev/null
++++ b/dist/admin/tnk-test/index.html
+@@ -0,0 +1,3 @@
++<!doctype html>
++<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>닥터펫 대표 시험 포인트</title><link rel="stylesheet" href="/launch.css"></head>
++<body><main><h1>대표 시험 포인트</h1><p role="status" id="status">계정을 확인하고 있습니다.</p><a href="/login/" id="login" hidden>닥터펫 로그인</a><div id="controls" hidden><button id="launch" type="button" disabled>시험 광고 참여</button> <button id="refresh" type="button">적립 내역 조회</button></div></main><script type="module" src="./page.mjs"></script></body></html>
+diff --git a/dist/admin/tnk-test/page.mjs b/dist/admin/tnk-test/page.mjs
+new file mode 100644
+index 0000000..7c12cc3
+--- /dev/null
++++ b/dist/admin/tnk-test/page.mjs
+@@ -0,0 +1,55 @@
++import {OPERATING_ORIGIN, PUBLISHABLE_KEY} from '../../config.mjs';
++import {createOnboardingClient} from '../../login/client.mjs?v=rep-test1';
++
++const status = document.querySelector('#status');
++const controls = document.querySelector('#controls');
++const launch = document.querySelector('#launch');
++const login = document.querySelector('#login');
++let epoch = 0;
++function conceal(message, signIn = false) {
++  ++epoch;
++  controls.hidden = true;
++  launch.disabled = true;
++  login.hidden = !signIn;
++  status.textContent = message;
++}
++const client = createOnboardingClient({origin:OPERATING_ORIGIN, publishableKey:PUBLISHABLE_KEY,
++  storage:sessionStorage, onExpire:() => conceal('대표 계정으로 로그인해 주세요.',true)});
++async function run(operation) {
++  const version = ++epoch;
++  controls.hidden = true;
++  launch.disabled = true;
++  login.hidden = true;
++  status.textContent = '확인하고 있습니다.';
++  try {
++    if (!await client.restore()) {
++      if (version === epoch) conceal('대표 계정으로 로그인해 주세요.', true);
++      return;
++    }
++    if (version !== epoch) return;
++    const res = await client.representativeTnkTestRequest(operation);
++    const data = await res.json();
++    if (version !== epoch) return;
++    if (res.status === 401 || res.status === 403) return conceal('대표 계정으로 로그인해 주세요.',true);
++    if (!res.ok) throw Error();
++    if (operation === 'launch') {
++      const target = new URL(data.url);
++      if (data.state !== 'REP_TEST_LAUNCH' || target.origin !== 'https://api3.tnkfactory.com' ||
++          target.pathname !== '/tnk/offerwall.web.main' || target.username || target.password || target.hash ||
++          target.searchParams.size !== 2 || !/^[\w-]{1,36}$/.test(target.searchParams.get('app_id')||'') ||
++          !/^rp_[a-f0-9]{32}$/.test(target.searchParams.get('md_user_nm')||'')) throw Error();
++      location.assign(target.href);
++      return;
++    }
++    if (data.state !== 'REP_TEST_STATUS' || ![0,1].includes(data.records) ||
++        !Number.isSafeInteger(data.points) || (data.records ? data.points < 1 : data.points !== 0) ||
++        typeof data.canLaunch !== 'boolean') throw Error();
++    status.textContent = '시험 적립 '+data.records+'건 · '+data.points+'포인트';
++    controls.hidden = false;
++    launch.disabled = !data.canLaunch || data.records !== 0;
++  } catch { if (version === epoch) conceal('시험 정보를 확인할 수 없습니다. 페이지를 다시 열어 주세요.'); }
++}
++launch.onclick = () => run('launch');
++document.querySelector('#refresh').onclick = () => run('status');
++window.addEventListener('pagehide', () => conceal('계정을 확인하고 있습니다.'));
++window.addEventListener('pageshow', () => run('status'));
+diff --git a/dist/login/client.mjs b/dist/login/client.mjs
+index bbefb70..e651ce1 100644
+--- a/dist/login/client.mjs
++++ b/dist/login/client.mjs
+@@ -572,4 +572,16 @@ export function createOnboardingClient({
+   }
+ 
++  async function representativeTnkTestRequest(operation) {
++    if (!['status','launch'].includes(operation)) throw new Error('시험 요청을 확인해 주세요.');
++    const active = await requireSession(60000);
++    assertCurrent(active);
++    const url = 'https://doctorpet-clinic-pair-trial.suppoess77.chatgpt.site/api/rewards/tnk/owner-test/representative/'+operation;
++    const result = await fetcher(url, {method:operation === 'launch' ? 'POST' : 'GET',
++      headers:{authorization:'Bearer '+active.token}, credentials:'omit', redirect:'error',
++      referrerPolicy:'no-referrer', cache:'no-store', signal:AbortSignal.timeout(18000)});
++    assertCurrent(active);
++    return result;
++  }
++
+   async function ownerTnkTestRequest(roomId, operation, signal) {
+     if (!isCanonicalUuid(roomId) || !['status','launch'].includes(operation)) throw new Error('원장 시험 요청을 확인해 주세요.');
+@@ -762,5 +774,5 @@ export function createOnboardingClient({
+ 
+   return {
+-    enable, login, register, exchange, hospital, hospitals, restore, adminCareQuality, adminOperatingRosterExport, promotionRead, promotionSubmit, productRequest, featureRequest, communityRequest, communityMembership, careers, directCareOwnerRequest, ownerTnkTestRequest,
++    enable, login, register, exchange, hospital, hospitals, restore, adminCareQuality, adminOperatingRosterExport, promotionRead, promotionSubmit, productRequest, featureRequest, communityRequest, communityMembership, careers, directCareOwnerRequest, ownerTnkTestRequest, representativeTnkTestRequest,
+     async platformRequest(operation,payload={}, {requestKey}={}) {
+       const response=await featureRequest('platform','/functions/v1/doctorpet-platform',{
