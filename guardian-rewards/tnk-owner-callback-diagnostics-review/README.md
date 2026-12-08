@@ -1,0 +1,4 @@
+# DEV TNK owner test callback diagnosis
+Actual trial worker invocation logs report form POSTs and 400, not bodies or response classifications. A rejected direct test alias is not an enrolled person; never convert or replay it into a member credit. Existing callback remains sole source of verification, role/ownership, campaign and isolated receipt persistence. No runtime is mounted or changed.
+This bounded DEV classifier checks known repository form shape and logs stage/status only. SHAPE_ codes are comparisons with the review parser, not proof of deployed handler's exact rejected branch. No raw field value, link, headers, identifiers, device ID or secret is logged. It never changes transport response or reconciles money. Do NOT use as alternate callback. Connect only in the private TEST runtime around existing authenticated owner receipt; then match actual gated call and requery (no new requests performed here).
+Test: node --test diagnostics.test.mjs.
