@@ -1,0 +1,9 @@
+--- a/guardian-rewards/guardian-home-review/tnk-pilot-entry.mjs
++++ b/guardian-rewards/guardian-home-review/tnk-pilot-entry.mjs
+@@ -1,1 +1,2 @@
++import {renderTnkHomeBridge} from '../tnk-common-home-review/tnk-home-bridge.mjs';
+ const tnkPilotClinics = new Map([
+@@ -132,1 +133,2 @@
+-  add('small',root,'시험 포인트만 확인합니다. 실제 지급·출금 OFF.');
++  add('small',root,'시험 포인트만 확인합니다. 실제 지급·출금 OFF.').setAttribute('data-guardian-home-hero','');
++  renderTnkHomeBridge(root,{role:'guardian',page:'home',signedIn:true});
