@@ -10,9 +10,22 @@ const reject=(status=403)=>Object.freeze({status,headers:{'cache-control':'priva
 const snapshotScope=s=>Object.freeze({actorId:s.actorId,roomId:s.roomId,role:s.role});
 const eq=(a,b)=>a.planId===b.planId&&a.provider===b.provider&&a.placement===b.placement&&a.transactionId===b.transactionId&&a.promisedPoints===b.promisedPoints&&same(a.scope,b.scope);
 
-export function createAccountingReview({mode,enabled=false,authenticate,authorizeOwnRoom,authorizeAccounting,verifyCompletion,resolveAwardPolicy}={}){
+export function createAccountingReview({mode,enabled=false,authenticate,authorizeOwnRoom,authorizeAccounting,verifyCompletion,resolveAwardPolicy,storage=null}={}){
   if(mode!=='isolated-dev' || [authenticate,authorizeOwnRoom,authorizeAccounting,verifyCompletion,resolveAwardPolicy].some(a=>typeof a!=='function'))throw Error('ISOLATED_DEV_ONLY');
+  if(storage!==null&&['getPlan','reservePlan','record','snapshot'].some(name=>typeof storage[name]!=='function'))throw Error('INVALID_REVIEW_STORE');
   const plans=new Map(),staged=new Map(),referrals=new Map();
+  const store=storage??{
+    getPlan:id=>plans.get(id),
+    reservePlan(plan){if(plans.has(plan.id))return false;plans.set(plan.id,plan);return true;},
+    record(row,referral){
+      const dedup=key(row.provider,row.placement,row.transactionId);
+      const prior=staged.get(dedup);
+      if(prior)return eq(prior,row)?'DUPLICATE':'CONFLICT';
+      if([...staged.values()].some(x=>x.planId===row.planId))return 'CONFLICT';
+      staged.set(dedup,row);if(referral)referrals.set(dedup,referral);return 'DEV_RECORDED';
+    },
+    snapshot:()=>({rows:[...staged.values()],referrals:[...referrals.values()]})
+  };
   async function own(request,roomId){
     if(!id(roomId))return null;
     const actor=await authenticate(request);
@@ -27,7 +40,7 @@ export function createAccountingReview({mode,enabled=false,authenticate,authoriz
     // Server-resolved provider promise, hospital mapping and optional direct referral;
     // no rate, balance, role, participant or destination accepted from the browser.
     const p=await resolveAwardPolicy({scope:snapshotScope(ownScope),offerId});
-    if(![p?.id,p?.provider,p?.placement].every(id)||p.approved!==true||plans.has(p.id))return {state:'NOT_READY'};
+    if(![p?.id,p?.provider,p?.placement].every(id)||p.approved!==true||store.getPlan(p.id))return {state:'NOT_READY'};
     const expected=points(p.visiblePoints);
     let guardian=null,hospital=null,referral=null;
     const linkedHospitalRoomId=ownScope.role==='guardian'&&p.hospitalVerified===true&&id(p.hospitalRoomId)?p.hospitalRoomId:null;
@@ -50,7 +63,7 @@ export function createAccountingReview({mode,enabled=false,authenticate,authoriz
       referral=Object.freeze({roomId:f.referrerRoomId,points:points(f.basisPointsAmount)*BigInt(f.bps)/10000n});
     }
     const plan=Object.freeze({id:p.id,scope:snapshotScope(ownScope),provider:p.provider,placement:p.placement,expected,guardian,hospital,referral,linkedHospitalRoomId});
-    plans.set(plan.id,plan);
+    if(!store.reservePlan(plan))return {state:'NOT_READY'};
     return {state:'DEV_PREPARED',planId:plan.id,promisedPoints:String(expected)};
   }
   async function receive(input){
@@ -58,33 +71,28 @@ export function createAccountingReview({mode,enabled=false,authenticate,authoriz
     const e=await verifyCompletion(input);
     if(e?.state!=='COMPLETED'||e.authoritative!==true||e.diagnostic!==false||e.namespace!=='isolated-dev'||
        ![e.provider,e.placement,e.transactionId,e.planId].every(id)||!safePoints(e.promisedPoints)||!validScope(e.scope))return 'REJECTED';
-    const plan=plans.get(e.planId);
+    const plan=store.getPlan(e.planId);
     if(!plan||plan.provider!==e.provider||plan.placement!==e.placement||!same(plan.scope,e.scope)||points(e.promisedPoints)!==plan.expected)return 'REJECTED';
-    const dedup=key(plan.provider,plan.placement,e.transactionId);
     const row=Object.freeze({planId:plan.id,provider:plan.provider,placement:plan.placement,transactionId:e.transactionId,
       promisedPoints:plan.expected,scope:plan.scope,guardian:plan.guardian,hospital:plan.hospital,linkedHospitalRoomId:plan.linkedHospitalRoomId});
-    const old=staged.get(dedup);
-    if(old)return eq(old,row)?'DUPLICATE':'CONFLICT';
-    if([...staged.values()].some(x=>x.planId===plan.id))return 'CONFLICT';
-    staged.set(dedup,row);
-    if(plan.referral)referrals.set(dedup,plan.referral);
-    return 'DEV_RECORDED';
+    return store.record(row,plan.referral,eq);
   }
   async function status({request,roomId,method='GET'}){
     if(method!=='GET')return reject(405);
     try{
       const scope=await own(request,roomId);
       if(!scope)return reject();
-      const rows=[...staged.values()];
+      const includeFinancial=scope.role==='hospital'&&await authorizeAccounting({scope:snapshotScope(scope)})===true;
+      const {rows,referrals:referralRows}=store.snapshot({scope:snapshotScope(scope),includeFinancial});
       const ownRows=rows.filter(r=>same(r.scope,scope));
       const view={state:enabled?'DEV_ONLY':'OFF',role:scope.role,completions:ownRows.length,
         payoutEnabled:false};
       if(scope.role==='guardian')view.guardianPoints=ownRows.reduce((n,r)=>n+(r.guardian??0n),0n).toString();
       if(scope.role==='hospital')view.ownerDirectCompletions=view.completions;
-      if(scope.role==='hospital'&&await authorizeAccounting({scope:snapshotScope(scope)})===true){
+      if(includeFinancial){
         view.linkedGuardianCompletions=rows.filter(r=>r.linkedHospitalRoomId===scope.roomId).length;
         view.hospitalPoints=rows.filter(r=>r.hospital?.roomId===scope.roomId).reduce((n,r)=>n+r.hospital.points,0n).toString();
-        view.directReferralPoints=[...referrals.values()].filter(r=>r.roomId===scope.roomId).reduce((n,r)=>n+r.points,0n).toString();
+        view.directReferralPoints=referralRows.filter(r=>r.roomId===scope.roomId).reduce((n,r)=>n+r.points,0n).toString();
       }
       return {status:200,headers:{'cache-control':'private, no-store'},body:Object.freeze(view)};
     }catch{return reject(503);}

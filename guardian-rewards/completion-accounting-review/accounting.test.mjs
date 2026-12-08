@@ -94,3 +94,36 @@ test('vet and enterprise get their own completion count only, no allocations',as
     assert.deepEqual((await s.status(entry(actor))).body,{state:'DEV_ONLY',role,completions:1,payoutEnabled:false});
   }
 });
+
+test('SQLite fixture keeps confirmed completions, split and direct referral across reopen',async t=>{
+  const {openSqliteAccountingReviewStore}=await import('./sqlite-review-store.mjs');
+  const {mkdtempSync,rmSync}=await import('node:fs');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const directory=mkdtempSync(join(tmpdir(),'dp-completion-qatest-'));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const filename=join(directory,'ledger.qa.sqlite');
+  assert.throws(()=>openSqliteAccountingReviewStore({mode:'live',filename}),/ISOLATED/);
+  let store=openSqliteAccountingReviewStore({mode:'isolated-dev',filename});
+  let s=model({storage:store,resolveAwardPolicy:async()=>({...base,directReferral:referral})});
+  await s.prepare(entry());
+  store.close();
+  store=openSqliteAccountingReviewStore({mode:'isolated-dev',filename});
+  s=model({storage:store});
+  const peerStore=openSqliteAccountingReviewStore({mode:'isolated-dev',filename});
+  try{
+    const peer=model({storage:peerStore});
+    assert.deepEqual(await Promise.all([done(s,award()),done(peer,award())]),['DEV_RECORDED','DUPLICATE']);
+  }finally{peerStore.close();store.close();}
+  store=openSqliteAccountingReviewStore({mode:'isolated-dev',filename});
+  try{
+    s=model({storage:store});
+    assert.equal(await done(s,award()),'DUPLICATE');
+    assert.equal(await done(s,award({transactionId:'replacement'})),'CONFLICT');
+    assert.equal((await s.status(entry())).body.guardianPoints,'90000');
+    assert.equal((await s.status(entry(h))).body.linkedGuardianCompletions,1);
+    assert.equal((await s.status(entry(ref))).body.directReferralPoints,'50');
+    assert.equal((await s.status({...entry(h),roomId:ref.roomId})).status,403);
+    assert.equal((await s.status(entry(another))).body.completions,0);
+  }finally{store.close();}
+});
